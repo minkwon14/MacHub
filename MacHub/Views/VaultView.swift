@@ -163,20 +163,8 @@ struct VaultView: View {
                 }
                 self.selection = entries.first?.url
             }
-            // AppKit overlay: Finder drops anywhere on the list; Y resolves folder / “..” / current.
-            .overlay {
-                VaultListDropOverlay(
-                    entries: store.entries,
-                    currentDirectory: store.currentDirectory,
-                    parentDirectory: store.isAtRoot
-                        ? nil
-                        : store.currentDirectory.deletingLastPathComponent(),
-                    onTargeted: { isTargeted = $0 },
-                    onDropURLs: { urls, destination, optionDown in
-                        handleDropURLs(urls, into: destination, optionDown: optionDown)
-                    }
-                )
-            }
+            // No AppKit overlay: it intercepted clicks (stale drag pasteboard → hitTest claimed
+            // the view) and broke folder open. SwiftUI onDrop on rows / empty space / chrome is enough.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.03)))
             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -350,22 +338,6 @@ struct VaultView: View {
         return true
     }
 
-    @discardableResult
-    private func handleDropURLs(_ urls: [URL], into destination: URL?, optionDown: Bool) -> Bool {
-        var externalMode = settings.defaultVaultTransfer
-        if settings.preferMoveWithOptionModifier && optionDown {
-            externalMode = .move
-        }
-        store.ingestURLs(
-            urls,
-            into: destination,
-            externalMode: externalMode,
-            optionDown: optionDown
-        )
-        thumbnails.invalidate()
-        return true
-    }
-
     private func dropLabel() -> String {
         let optionDown = NSEvent.modifierFlags.contains(.option)
         if optionDown {
@@ -486,11 +458,17 @@ private struct VaultRow: View {
             }
             Spacer()
             if entry.isDirectory {
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
+                Button(action: onOpen) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open folder")
             }
-            Button("Open", action: onOpen)
+            Button(entry.isDirectory ? "Open" : "Open", action: onOpen)
                 .controlSize(.small)
         }
         .padding(.horizontal, 10)
@@ -505,8 +483,9 @@ private struct VaultRow: View {
                 )
         )
         .contentShape(Rectangle())
-        .onTapGesture { onSelect() }
+        // Double-click first so it isn’t swallowed by the single-click recognizer.
         .onTapGesture(count: 2, perform: onOpen)
+        .onTapGesture(count: 1, perform: onSelect)
         // Every row accepts Finder drops: folders → into folder; files → current folder via parent handler.
         .onDrop(of: [.fileURL, .url], isTargeted: $isTargeted) { providers in
             onDropProviders(providers)
