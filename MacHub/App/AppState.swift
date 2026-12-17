@@ -82,7 +82,7 @@ final class AppState {
     @discardableResult
     func saveClipboardFromCapture() -> Bool {
         if !SelectionCapture.refreshTrustStatus() {
-            // Prompt at most once per launch; tell the user to use the canonical app + relaunch.
+            // System sheet at most once per install CDHash; never every hotkey.
             _ = SelectionCapture.ensureAccessibilityPermission(promptIfNeeded: true)
             if !SelectionCapture.refreshTrustStatus() {
                 flash(SelectionCapture.accessibilityNeedsRelaunchMessage())

@@ -94,6 +94,27 @@ struct SettingsView: View {
                 }
             }
 
+            Section("Accessibility") {
+                ForEach(SelectionCapture.accessibilityDiagnosticsLines(), id: \.self) { line in
+                    Text(line)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .foregroundStyle(
+                            line.contains("NON-canonical") || line.contains("not trusted") || line.contains("Other MacHub installs (")
+                                ? Color.orange
+                                : Color.secondary
+                        )
+                }
+                Text("Launch only via scripts/open-macHub.sh. System Accessibility prompt appears at most once per signed install; rebuilds with a stable Developer identity should keep trust.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Open Accessibility Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+
             Section("About") {
                 LabeledContent("Version") {
                     Text(AppVersion.marketing)

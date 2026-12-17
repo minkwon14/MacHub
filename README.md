@@ -9,35 +9,35 @@ Local-only macOS menu bar app (Swift + SwiftUI) for a custom clipboard and a fil
 
 ## Launch (no Xcode needed after build)
 
-**Always run one copy:** `~/Applications/MacHub.app` (canonical). Ad-hoc rebuilds change the code signature; launching `dist/`, DerivedData, or Xcode Run creates extra TCC entries and Accessibility prompts.
+**Always launch via one script:** `./scripts/open-macHub.sh` → `~/Applications/MacHub.app`. Xcode Run, `dist/`, or DerivedData copies create duplicate Accessibility / Device Control TCC rows.
 
 ```bash
 cd ~/Documents/Projects/MacHub
-./scripts/build-app.sh          # installs ~/Applications/MacHub.app; dist/ symlinks to it
-./scripts/open-macHub.sh        # quits other instances, opens the canonical app
-# or:
-open -a MacHub
-open ~/Applications/MacHub.app
+./scripts/build-app.sh          # installs + signs with a stable Developer identity when available
+./scripts/open-macHub.sh        # only supported launch path
 ```
 
 | Role | Path |
 | --- | --- |
 | **Canonical (use this)** | `~/Applications/MacHub.app` |
 | Project shortcut | `~/Documents/Projects/MacHub/dist/MacHub.app` → symlink to canonical |
+| Launch | `./scripts/open-macHub.sh` only |
 
-Menu bar accessory (`LSUIElement`); ad-hoc signed (`codesign -`).
+Menu bar accessory (`LSUIElement`). Install is re-signed with **Apple Development** (or a local “MacHub Local Code Signing” cert) when available so Accessibility trust survives rebuilds better than ad-hoc.
 
 ### Accessibility permission (⌃⌥⌘C selection save)
 
-MacHub prompts **at most once per launch** if not trusted. If System Settings already shows MacHub ON but hotkeys still nag:
+MacHub shows the **system** Accessibility sheet at most **once per signed install (CDHash)**. Hotkeys never re-open it. Settings → Accessibility lists trust, CDHash, signer, and duplicate installs.
 
-1. Quit all MacHub processes (`pkill -x MacHub`)
-2. System Settings → Privacy & Security → Accessibility
-3. Remove **duplicate / stale MacHub** rows (old paths or unsigned copies)
-4. Toggle MacHub **off**, then **on** for `~/Applications/MacHub.app`
-5. Open **only** `~/Applications/MacHub.app` (use `./scripts/open-macHub.sh`)
+If prompts return or System Settings shows MacHub ON but capture fails:
 
-After a rebuild, you may need steps 3–5 once (new ad-hoc signature). You should **not** get a prompt on every ⌃⌥⌘C.
+1. `pkill -x MacHub`
+2. System Settings → Privacy & Security → **Accessibility** (and Device Control / Input Monitoring if listed)
+3. Remove **all duplicate / stale MacHub** rows
+4. Toggle **on** only for `~/Applications/MacHub.app`
+5. `./scripts/open-macHub.sh` (never Xcode Run for daily use)
+
+Check Settings → Accessibility in the app for “Other MacHub installs”.
 
 ### Xcode (optional)
 

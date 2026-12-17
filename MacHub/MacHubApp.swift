@@ -37,10 +37,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = SelectionCapture.refreshTrustStatus()
         if !SelectionCapture.isRunningFromCanonicalLocation {
             NSLog(
-                "MacHub launched from %@ — use %@ to keep Accessibility permission stable.",
+                "MacHub launched from %@ — use scripts/open-macHub.sh (%@).",
                 Bundle.main.bundleURL.path,
                 SelectionCapture.canonicalAppURL.path
             )
+            DispatchQueue.main.async {
+                let alert = NSAlert()
+                alert.messageText = "Wrong MacHub copy"
+                alert.informativeText = """
+                This process is not ~/Applications/MacHub.app. Duplicate installs cause \
+                Accessibility / Device Control prompts to return.
+
+                Quit this instance and launch only:
+                \(SelectionCapture.canonicalAppURL.path)
+
+                Use: scripts/open-macHub.sh
+                """
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "Quit")
+                alert.addButton(withTitle: "Continue Anyway")
+                if alert.runModal() == .alertFirstButtonReturn {
+                    NSApp.terminate(nil)
+                }
+            }
         }
 
         hotKeys.onHotKey = { [weak self] action in

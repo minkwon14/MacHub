@@ -12,6 +12,15 @@ enum SelectionCapture {
     private static var didPromptAccessibilityThisSession = false
     private static var didWarnNonCanonicalPath = false
 
+    private static var promptStateURL: URL {
+        AppPaths.applicationSupportRoot.appendingPathComponent("accessibility-prompt-state.json")
+    }
+
+    private struct PromptState: Codable {
+        var lastPromptedCDHash: String?
+        var lastPromptedAt: Double?
+    }
+
     /// Prefer **currently selected text** in the frontmost app. Pasteboard only if there is no selection.
     @MainActor
     static func capturePreferredContent() -> CaptureResult {
@@ -53,34 +62,235 @@ enum SelectionCapture {
         AXIsProcessTrusted()
     }
 
-    /// Prompt at most **once per process** when not trusted. Never prompts if already trusted.
+    /// System Accessibility sheet at most **once per install signature (CDHash)** and once per process.
+    /// Never prompts when already trusted. Subsequent hotkeys only get an in-app message.
     @discardableResult
     static func ensureAccessibilityPermission(promptIfNeeded: Bool) -> Bool {
-        // Always check the no-prompt API first — never re-open the system sheet when trusted.
         if AXIsProcessTrusted() {
             return true
         }
         guard promptIfNeeded else { return false }
         guard !didPromptAccessibilityThisSession else { return false }
 
+        let hash = currentCDHash() ?? "unknown"
+        var state = loadPromptState()
+        if state.lastPromptedCDHash == hash {
+            // Already showed the system sheet for this binary — do not open it again.
+            didPromptAccessibilityThisSession = true
+            NSLog("MacHub: skipping Accessibility system prompt (already prompted for CDHash %@)", hash)
+            return false
+        }
+
         didPromptAccessibilityThisSession = true
+        state.lastPromptedCDHash = hash
+        state.lastPromptedAt = Date().timeIntervalSince1970
+        savePromptState(state)
+
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        let trusted = AXIsProcessTrustedWithOptions(options)
-        // macOS often requires a relaunch after the user toggles Accessibility on.
-        return trusted
+        return AXIsProcessTrustedWithOptions(options)
     }
 
     static func accessibilityNeedsRelaunchMessage() -> String {
+        let extras = duplicateInstallSummary()
+        var message = """
+        Enable MacHub under System Settings → Privacy & Security → Accessibility \
+        for \(canonicalAppURL.path), then quit and run scripts/open-macHub.sh only.
         """
-        Enable MacHub under System Settings → Privacy & Security → Accessibility, \
-        then quit MacHub completely and open only \(canonicalAppURL.path).
-        """
+        if !extras.isEmpty {
+            message += " " + extras
+        }
+        return message
     }
 
     static var isRunningFromCanonicalLocation: Bool {
         let running = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path
         let canonical = canonicalAppURL.resolvingSymlinksInPath().standardizedFileURL.path
         return running == canonical
+    }
+
+    /// Short status lines for Settings (trust, path, signature, duplicates).
+    static func accessibilityDiagnosticsLines() -> [String] {
+        var lines: [String] = []
+        lines.append(AXIsProcessTrusted() ? "Accessibility: trusted" : "Accessibility: not trusted")
+        lines.append(
+            isRunningFromCanonicalLocation
+                ? "Launch path: canonical (~/Applications/MacHub.app)"
+                : "Launch path: NON-canonical — use scripts/open-macHub.sh"
+        )
+        if let hash = currentCDHash() {
+            lines.append("CDHash: \(hash.prefix(16))…")
+        }
+        if let authority = signingAuthority() {
+            lines.append("Signed by: \(authority)")
+        } else {
+            lines.append("Signed by: ad-hoc / unknown (TCC resets on rebuild)")
+        }
+        let dupes = discoverMacHubAppURLs().filter {
+            $0.resolvingSymlinksInPath().standardizedFileURL
+                != canonicalAppURL.resolvingSymlinksInPath().standardizedFileURL
+        }
+        if dupes.isEmpty {
+            lines.append("Other MacHub installs: none found")
+        } else {
+            lines.append("Other MacHub installs (\(dupes.count)) — remove stale Accessibility rows:")
+            for url in dupes.prefix(6) {
+                lines.append("  • \(url.path)")
+            }
+        }
+        return lines
+    }
+
+    /// All discovered MacHub.app bundles with bundle id `com.local.MacHub`.
+    static func discoverMacHubAppURLs() -> [URL] {
+        var found: [URL] = []
+        var seen = Set<String>()
+
+        func consider(_ url: URL) {
+            let standardized = url.resolvingSymlinksInPath().standardizedFileURL
+            guard standardized.pathExtension == "app" else { return }
+            guard Bundle(url: standardized)?.bundleIdentifier == "com.local.MacHub"
+                    || (try? isMacHubBundle(at: standardized)) == true else { return }
+            let key = standardized.path
+            guard !seen.contains(key) else { return }
+            seen.insert(key)
+            found.append(standardized)
+        }
+
+        consider(canonicalAppURL)
+        consider(Bundle.main.bundleURL)
+
+        let probeRoots: [URL] = [
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Projects/MacHub"),
+            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Developer/Xcode/DerivedData"),
+            URL(fileURLWithPath: "/Applications")
+        ]
+        let fm = FileManager.default
+        for root in probeRoots where fm.fileExists(atPath: root.path) {
+            if let enumerator = fm.enumerator(
+                at: root,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                var budget = 4000
+                for case let item as URL in enumerator {
+                    budget -= 1
+                    if budget <= 0 { break }
+                    if item.lastPathComponent == "MacHub.app" {
+                        consider(item)
+                        enumerator.skipDescendants()
+                    }
+                }
+            }
+        }
+
+        // Spotlight (may miss some DerivedData paths).
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
+        task.arguments = ["kMDItemCFBundleIdentifier == 'com.local.MacHub'"]
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = Pipe()
+        do {
+            try task.run()
+            task.waitUntilExit()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let text = String(data: data, encoding: .utf8) ?? ""
+            for line in text.split(separator: "\n") {
+                consider(URL(fileURLWithPath: String(line)))
+            }
+        } catch {
+            // Optional.
+        }
+
+        return found.sorted { $0.path < $1.path }
+    }
+
+    static func currentCDHash() -> String? {
+        codesignField("CDHash=")
+    }
+
+    static func signingAuthority() -> String? {
+        let authority = codesignField("Authority=")
+        if authority == nil || authority == "adhoc" {
+            // Ad-hoc dumps often omit Authority= or only show Signature=adhoc.
+            if codesignDump().contains("Signature=adhoc") {
+                return nil
+            }
+        }
+        return authority
+    }
+
+    private static func codesignField(_ prefix: String) -> String? {
+        for line in codesignDump().split(separator: "\n") {
+            let s = String(line)
+            if s.hasPrefix(prefix) {
+                return String(s.dropFirst(prefix.count))
+            }
+        }
+        return nil
+    }
+
+    private static func codesignDump() -> String {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        task.arguments = ["-dv", "--verbose=4", Bundle.main.bundleURL.path]
+        let err = Pipe()
+        // codesign writes details to stderr.
+        task.standardError = err
+        task.standardOutput = Pipe()
+        do {
+            try task.run()
+            task.waitUntilExit()
+            let data = err.fileHandleForReading.readDataToEndOfFile()
+            return String(data: data, encoding: .utf8) ?? ""
+        } catch {
+            return ""
+        }
+    }
+
+    private static func isMacHubBundle(at url: URL) throws -> Bool {
+        let plist = url.appendingPathComponent("Contents/Info.plist")
+        let data = try Data(contentsOf: plist)
+        let obj = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+        guard let dict = obj as? [String: Any] else { return false }
+        return (dict["CFBundleIdentifier"] as? String) == "com.local.MacHub"
+    }
+
+    private static func duplicateInstallSummary() -> String {
+        let dupes = discoverMacHubAppURLs().filter {
+            $0.resolvingSymlinksInPath().standardizedFileURL
+                != canonicalAppURL.resolvingSymlinksInPath().standardizedFileURL
+        }
+        guard !dupes.isEmpty else { return "" }
+        return "Also remove \(dupes.count) duplicate MacHub Accessibility entry(ies) for other installs."
+    }
+
+    private static func loadPromptState() -> PromptState {
+        do {
+            try AppPaths.ensureSecureDirectory(AppPaths.applicationSupportRoot)
+            guard FileManager.default.fileExists(atPath: promptStateURL.path) else {
+                return PromptState()
+            }
+            let data = try Data(contentsOf: promptStateURL)
+            return try JSONDecoder().decode(PromptState.self, from: data)
+        } catch {
+            return PromptState()
+        }
+    }
+
+    private static func savePromptState(_ state: PromptState) {
+        do {
+            try AppPaths.ensureSecureDirectory(AppPaths.applicationSupportRoot)
+            let data = try JSONEncoder().encode(state)
+            try data.write(to: promptStateURL, options: [.atomic])
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600],
+                ofItemAtPath: promptStateURL.path
+            )
+        } catch {
+            // Best-effort.
+        }
     }
 
     private static func warnIfNonCanonicalLaunchPath() {
