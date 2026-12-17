@@ -9,22 +9,35 @@ Local-only macOS menu bar app (Swift + SwiftUI) for a custom clipboard and a fil
 
 ## Launch (no Xcode needed after build)
 
+**Always run one copy:** `~/Applications/MacHub.app` (canonical). Ad-hoc rebuilds change the code signature; launching `dist/`, DerivedData, or Xcode Run creates extra TCC entries and Accessibility prompts.
+
 ```bash
 cd ~/Documents/Projects/MacHub
-./scripts/build-app.sh          # Release by default; pass Debug for faster builds
-open ~/Documents/Projects/MacHub/dist/MacHub.app
+./scripts/build-app.sh          # installs ~/Applications/MacHub.app; dist/ symlinks to it
+./scripts/open-macHub.sh        # quits other instances, opens the canonical app
 # or:
-open -a MacHub                  # installs a copy to ~/Applications/MacHub.app
+open -a MacHub
+open ~/Applications/MacHub.app
 ```
 
-Stable install paths after `./scripts/build-app.sh`:
-
-| Copy | Path |
+| Role | Path |
 | --- | --- |
-| Project | `~/Documents/Projects/MacHub/dist/MacHub.app` |
-| User Applications | `~/Applications/MacHub.app` |
+| **Canonical (use this)** | `~/Applications/MacHub.app` |
+| Project shortcut | `~/Documents/Projects/MacHub/dist/MacHub.app` → symlink to canonical |
 
-The app is a menu bar accessory (`LSUIElement`): look for the shipping-box icon. Ad-hoc signed for local use (`codesign -`).
+Menu bar accessory (`LSUIElement`); ad-hoc signed (`codesign -`).
+
+### Accessibility permission (⌃⌥⌘C selection save)
+
+MacHub prompts **at most once per launch** if not trusted. If System Settings already shows MacHub ON but hotkeys still nag:
+
+1. Quit all MacHub processes (`pkill -x MacHub`)
+2. System Settings → Privacy & Security → Accessibility
+3. Remove **duplicate / stale MacHub** rows (old paths or unsigned copies)
+4. Toggle MacHub **off**, then **on** for `~/Applications/MacHub.app`
+5. Open **only** `~/Applications/MacHub.app` (use `./scripts/open-macHub.sh`)
+
+After a rebuild, you may need steps 3–5 once (new ad-hoc signature). You should **not** get a prompt on every ⌃⌥⌘C.
 
 ### Xcode (optional)
 

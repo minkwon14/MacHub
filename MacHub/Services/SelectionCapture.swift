@@ -3,18 +3,30 @@ import ApplicationServices
 import Carbon.HIToolbox
 
 enum SelectionCapture {
+    /// Canonical install the user should launch (stable TCC identity for local builds).
+    static var canonicalAppURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications/MacHub.app", isDirectory: true)
+    }
+
+    private static var didPromptAccessibilityThisSession = false
+    private static var didWarnNonCanonicalPath = false
+
     /// Prefer **currently selected text** in the frontmost app. Pasteboard only if there is no selection.
     @MainActor
     static func capturePreferredContent() -> CaptureResult {
-        _ = ensureAccessibilityPermission(prompt: true)
+        warnIfNonCanonicalLaunchPath()
+
+        // Caller should ensure trust / prompt-once; never re-prompt here.
+        guard AXIsProcessTrusted() else { return .empty }
 
         if let text = selectedTextViaAccessibility(),
            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .text(text, source: .selection)
         }
 
-        // Accessibility may not expose selectedText in some apps; Cmd+C reads the live selection.
-        if AXIsProcessTrusted(), let text = selectedTextViaCopyShortcut(),
+        // Only when already trusted: some apps omit AXSelectedText; Cmd+C reads the live selection.
+        if let text = selectedTextViaCopyShortcut(),
            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .text(text, source: .selection)
         }
@@ -35,13 +47,51 @@ enum SelectionCapture {
         return .empty
     }
 
-    /// Prompt once (system dialog) if MacHub is not trusted for Accessibility.
+    /// Check trust without prompting. Call once at launch.
     @discardableResult
-    static func ensureAccessibilityPermission(prompt: Bool) -> Bool {
-        if AXIsProcessTrusted() { return true }
-        guard prompt else { return false }
+    static func refreshTrustStatus() -> Bool {
+        AXIsProcessTrusted()
+    }
+
+    /// Prompt at most **once per process** when not trusted. Never prompts if already trusted.
+    @discardableResult
+    static func ensureAccessibilityPermission(promptIfNeeded: Bool) -> Bool {
+        // Always check the no-prompt API first — never re-open the system sheet when trusted.
+        if AXIsProcessTrusted() {
+            return true
+        }
+        guard promptIfNeeded else { return false }
+        guard !didPromptAccessibilityThisSession else { return false }
+
+        didPromptAccessibilityThisSession = true
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        return AXIsProcessTrustedWithOptions(options)
+        let trusted = AXIsProcessTrustedWithOptions(options)
+        // macOS often requires a relaunch after the user toggles Accessibility on.
+        return trusted
+    }
+
+    static func accessibilityNeedsRelaunchMessage() -> String {
+        """
+        Enable MacHub under System Settings → Privacy & Security → Accessibility, \
+        then quit MacHub completely and open only \(canonicalAppURL.path).
+        """
+    }
+
+    static var isRunningFromCanonicalLocation: Bool {
+        let running = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let canonical = canonicalAppURL.resolvingSymlinksInPath().standardizedFileURL.path
+        return running == canonical
+    }
+
+    private static func warnIfNonCanonicalLaunchPath() {
+        guard !didWarnNonCanonicalPath else { return }
+        guard !isRunningFromCanonicalLocation else { return }
+        didWarnNonCanonicalPath = true
+        NSLog(
+            "MacHub: running from %@ — prefer %@ so Accessibility (TCC) stays stable across launches.",
+            Bundle.main.bundleURL.path,
+            canonicalAppURL.path
+        )
     }
 
     enum Source: String {
@@ -64,7 +114,6 @@ enum SelectionCapture {
             return text
         }
 
-        // Some apps put selection on the focused application’s focused UI element.
         var appRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(
             system,
@@ -122,7 +171,6 @@ enum SelectionCapture {
                 return selected
             }
 
-            // Fallback: selected range + full value (common in some text views).
             if let ranged = selectedTextFromRange(on: node), !ranged.isEmpty {
                 return ranged
             }
@@ -178,7 +226,10 @@ enum SelectionCapture {
     }
 
     /// Temporarily Cmd+C to capture the live selection, then restore the pasteboard.
+    /// Requires Accessibility trust already (caller must check).
     private static func selectedTextViaCopyShortcut() -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+
         let board = NSPasteboard.general
         let saved = board.pasteboardItems?.compactMap { item -> [NSPasteboard.PasteboardType: Data]? in
             var dict: [NSPasteboard.PasteboardType: Data] = [:]
@@ -193,7 +244,6 @@ enum SelectionCapture {
         let changeCountBefore = board.changeCount
         postKeyChord(keyCode: CGKeyCode(kVK_ANSI_C), flags: .maskCommand)
 
-        // Wait briefly for the frontmost app to update the pasteboard.
         let deadline = Date().addingTimeInterval(0.35)
         while Date() < deadline {
             if board.changeCount != changeCountBefore { break }
@@ -204,7 +254,6 @@ enum SelectionCapture {
         let captured = board.string(forType: .string)
         restorePasteboard(saved)
 
-        // If changeCount never moved, Cmd+C likely did nothing (no selection / blocked).
         guard didChange,
               let captured,
               !captured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

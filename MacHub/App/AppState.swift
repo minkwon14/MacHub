@@ -81,6 +81,15 @@ final class AppState {
     /// ⌃⌥⌘C — save **current selection** (Accessibility); pasteboard only if nothing is selected.
     @discardableResult
     func saveClipboardFromCapture() -> Bool {
+        if !SelectionCapture.refreshTrustStatus() {
+            // Prompt at most once per launch; tell the user to use the canonical app + relaunch.
+            _ = SelectionCapture.ensureAccessibilityPermission(promptIfNeeded: true)
+            if !SelectionCapture.refreshTrustStatus() {
+                flash(SelectionCapture.accessibilityNeedsRelaunchMessage())
+                return false
+            }
+        }
+
         switch SelectionCapture.capturePreferredContent() {
         case .text(let text, let source):
             guard clipboard.addText(text) != nil else { return false }

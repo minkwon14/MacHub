@@ -33,6 +33,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.statusItemController = status
         self.hotKeyManager = hotKeys
 
+        // Accessibility: check without prompting. Prefer ~/Applications/MacHub.app for TCC stability.
+        _ = SelectionCapture.refreshTrustStatus()
+        if !SelectionCapture.isRunningFromCanonicalLocation {
+            NSLog(
+                "MacHub launched from %@ — use %@ to keep Accessibility permission stable.",
+                Bundle.main.bundleURL.path,
+                SelectionCapture.canonicalAppURL.path
+            )
+        }
+
         hotKeys.onHotKey = { [weak self] action in
             guard let self else { return }
             switch action {
