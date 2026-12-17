@@ -1,12 +1,27 @@
 import Foundation
 import Observation
 
+struct PanelSizePreference: Codable, Equatable, Sendable {
+    var width: Double
+    var height: Double
+
+    static let `default` = PanelSizePreference(width: 420, height: 560)
+
+    var cgSize: CGSize {
+        CGSize(
+            width: max(360, width),
+            height: max(420, height)
+        )
+    }
+}
+
 @MainActor
 @Observable
 final class SettingsStore {
     private(set) var hotKeys: HotKeySettings
     var defaultVaultTransfer: VaultTransferMode = .copy
     var preferMoveWithOptionModifier: Bool = true
+    var panelSize: PanelSizePreference = .default
 
     private let fileURL: URL
     private let encoder: JSONEncoder = {
@@ -32,10 +47,21 @@ final class SettingsStore {
         save()
     }
 
+    func updatePanelSize(width: Double, height: Double) {
+        let next = PanelSizePreference(
+            width: max(360, width),
+            height: max(420, height)
+        )
+        guard next != panelSize else { return }
+        panelSize = next
+        save()
+    }
+
     private struct DiskSettings: Codable {
         var hotKeys: HotKeySettings
         var defaultVaultTransfer: String
         var preferMoveWithOptionModifier: Bool
+        var panelSize: PanelSizePreference?
     }
 
     private func load() {
@@ -50,8 +76,10 @@ final class SettingsStore {
             hotKeys = disk.hotKeys
             defaultVaultTransfer = VaultTransferMode(rawValue: disk.defaultVaultTransfer) ?? .copy
             preferMoveWithOptionModifier = disk.preferMoveWithOptionModifier
+            panelSize = disk.panelSize ?? .default
         } catch {
             hotKeys = .default
+            panelSize = .default
         }
     }
 
@@ -61,7 +89,8 @@ final class SettingsStore {
             let disk = DiskSettings(
                 hotKeys: hotKeys,
                 defaultVaultTransfer: defaultVaultTransfer.rawValue,
-                preferMoveWithOptionModifier: preferMoveWithOptionModifier
+                preferMoveWithOptionModifier: preferMoveWithOptionModifier,
+                panelSize: panelSize
             )
             let data = try encoder.encode(disk)
             try data.write(to: fileURL, options: [.atomic])

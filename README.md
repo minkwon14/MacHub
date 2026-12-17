@@ -56,7 +56,8 @@ Directories use `0700` permissions; payload/index files use `0600`. The vault fo
 
 - **Menu bar**: click toggles the panel; right-click menu; drag-enter opens the panel.
 - **Clipboard**: save via hotkey / drop / “Save Clipboard”; list, edit text, delete; load hotkey + **Paste** use the system pasteboard for ⌘V.
-- **Vault**: drop in (copy/move); **drag out** to Finder; **thumbnails**; **Space** Quick Look; open/reveal/delete.
+- **Vault**: browse folders (Back / breadcrumbs); drop in (copy/move into current folder); **drag out**; **thumbnails**; **Space** Quick Look; open/reveal/delete.
+- **Panel**: freely resizable (size remembered); hotkey opens near the **mouse pointer**; menu-bar click still anchors under the icon.
 - **Settings**: remap hotkeys, vault transfer prefs, paths.
 
 ## Stubbed / deferred

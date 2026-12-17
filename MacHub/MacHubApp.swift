@@ -38,14 +38,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch action {
             case .clipboardSave:
                 _ = self.appState.saveClipboardFromCapture()
-                // Briefly show panel so the flash/status is visible.
-                self.panelController.show(near: self.statusItemController.statusButton)
+                self.panelController.show(
+                    near: self.statusItemController.statusButton,
+                    anchor: .mouseCursor
+                )
             case .clipboardLoad:
                 _ = self.appState.loadClipboardForPaste()
-                self.panelController.show(near: self.statusItemController.statusButton)
+                self.panelController.show(
+                    near: self.statusItemController.statusButton,
+                    anchor: .mouseCursor
+                )
             case .vaultPanel:
                 self.appState.togglePanel(tab: .vault)
-                self.panelController.refreshVisibility(near: self.statusItemController.statusButton)
+                self.panelController.refreshVisibility(
+                    near: self.statusItemController.statusButton,
+                    anchor: .mouseCursor
+                )
             }
         }
         hotKeys.register(settings: state.settings.hotKeys)
@@ -74,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         appState?.showPanel(tab: .clipboard)
-        panelController?.show(near: statusItemController?.statusButton)
+        panelController?.show(near: statusItemController?.statusButton, anchor: .mouseCursor)
         return false
     }
 }

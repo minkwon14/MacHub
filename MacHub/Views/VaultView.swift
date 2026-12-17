@@ -29,12 +29,23 @@ struct VaultView: View {
                 }
             }
 
-            Text("Drop files in · drag files out · Space for Quick Look. ⌥ Option moves on drop when enabled.")
+            breadcrumbBar
+
+            Text("Browse folders · drop in · drag out · Space Quick Look. Double-click a folder to open it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             HStack {
-                Button("Open Vault Folder") {
+                Button {
+                    store.goUp()
+                    selection = nil
+                    thumbnails.invalidate()
+                } label: {
+                    Label("Back", systemImage: "chevron.left")
+                }
+                .disabled(store.isAtRoot)
+
+                Button("Open in Finder") {
                     store.openVaultInFinder()
                 }
                 Button("Refresh") {
@@ -56,12 +67,17 @@ struct VaultView: View {
                         entry: entry,
                         thumbnail: thumbnails.image(for: entry.url, isDirectory: entry.isDirectory)
                     ) {
-                        store.open(entry)
+                        activate(entry)
                     }
                     .tag(entry.url)
                     .draggable(entry.url)
                     .contextMenu {
-                        Button("Open") { store.open(entry) }
+                        if entry.isDirectory {
+                            Button("Open Folder") { store.enterFolder(entry) }
+                        }
+                        Button(entry.isDirectory ? "Open in Default App" : "Open") {
+                            store.openExternally(entry)
+                        }
                         Button("Reveal in Finder") { store.revealInFinder(entry) }
                         Button("Quick Look") { quickLook(startingAt: entry) }
                         Button("Delete", role: .destructive) { store.delete(entry) }
@@ -69,10 +85,22 @@ struct VaultView: View {
                 }
             }
             .listStyle(.inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .focusable()
             .onKeyPress(.space) {
                 guard let selected = selectedEntry else { return .ignored }
-                quickLook(startingAt: selected)
+                if selected.isDirectory {
+                    store.enterFolder(selected)
+                    selection = nil
+                    thumbnails.invalidate()
+                } else {
+                    quickLook(startingAt: selected)
+                }
+                return .handled
+            }
+            .onKeyPress(.return) {
+                guard let selected = selectedEntry else { return .ignored }
+                activate(selected)
                 return .handled
             }
             .onAppear {
@@ -89,14 +117,19 @@ struct VaultView: View {
             .overlay {
                 if store.entries.isEmpty {
                     ContentUnavailableView(
-                        "Vault is empty",
+                        store.isAtRoot ? "Vault is empty" : "Folder is empty",
                         systemImage: "archivebox",
-                        description: Text("Drop files onto this panel or the menu bar icon.")
+                        description: Text(
+                            store.isAtRoot
+                                ? "Drop files onto this panel or the menu bar icon."
+                                : "Drop files here or go back."
+                        )
                     )
                 }
             }
         }
         .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(isTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
         .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
             let optionDown = NSEvent.modifierFlags.contains(.option)
@@ -126,9 +159,48 @@ struct VaultView: View {
         }
     }
 
+    private var breadcrumbBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                Button {
+                    store.goToRoot()
+                    selection = nil
+                    thumbnails.invalidate()
+                } label: {
+                    Label("Vault", systemImage: "archivebox")
+                }
+                .buttonStyle(.plain)
+                .fontWeight(store.isAtRoot ? .semibold : .regular)
+
+                ForEach(Array(store.breadcrumbComponents.enumerated()), id: \.offset) { index, name in
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Button(name) {
+                        store.goToBreadcrumb(depth: index)
+                        selection = nil
+                        thumbnails.invalidate()
+                    }
+                    .buttonStyle(.plain)
+                    .fontWeight(index == store.breadcrumbComponents.count - 1 ? .semibold : .regular)
+                }
+            }
+        }
+    }
+
     private var selectedEntry: VaultEntry? {
         guard let selection else { return nil }
         return store.entries.first { $0.url == selection }
+    }
+
+    private func activate(_ entry: VaultEntry) {
+        if entry.isDirectory {
+            store.enterFolder(entry)
+            selection = nil
+            thumbnails.invalidate()
+        } else {
+            store.openExternally(entry)
+        }
     }
 
     private func quickLook(startingAt entry: VaultEntry) {
@@ -166,18 +238,23 @@ private struct VaultRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name)
                     .lineLimit(1)
-                if let size = entry.fileSize, !entry.isDirectory {
-                    Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                if entry.isDirectory {
+                    Text("Folder")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                } else if entry.isDirectory {
-                    Text("Folder")
+                } else if let size = entry.fileSize {
+                    Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
             Spacer()
-            Button("Open", action: onOpen)
+            if entry.isDirectory {
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            Button(entry.isDirectory ? "Open" : "Open", action: onOpen)
                 .controlSize(.small)
         }
         .contentShape(Rectangle())

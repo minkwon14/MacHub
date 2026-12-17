@@ -37,6 +37,7 @@ struct ClipboardView: View {
                 }
             }
             .listStyle(.inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 if store.items.isEmpty {
                     ContentUnavailableView(
@@ -73,6 +74,7 @@ struct ClipboardView: View {
             }
         }
         .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(isTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
         .onDrop(of: [.text, .plainText, .utf8PlainText, .image, .fileURL], isTargeted: $isTargeted) { providers in
             Task { await store.ingestDrop(providers: providers) }
