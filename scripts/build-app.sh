@@ -13,8 +13,20 @@ USER_APPS="${HOME}/Applications"
 USER_APP="${USER_APPS}/MacHub.app"
 DEV_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 ENTITLEMENTS="${ROOT}/MacHub/MacHub.entitlements"
+PIN_FILE="${ROOT}/.codesign-identity"
 
 export DEVELOPER_DIR="${DEV_DIR}"
+
+clear_quarantine() {
+  local target="$1"
+  # Strip Gatekeeper quarantine / download provenance that triggers “malware” dialogs.
+  xattr -cr "${target}" 2>/dev/null || true
+  xattr -d com.apple.quarantine "${target}" 2>/dev/null || true
+  # Also clear common Finder/download marks on nested contents (xattr -cr should cover this).
+  if [[ -d "${target}" ]]; then
+    find "${target}" \( -name '._*' -o -name '.DS_Store' \) -delete 2>/dev/null || true
+  fi
+}
 
 echo "Quitting any running MacHub instances…"
 pkill -x MacHub 2>/dev/null || true
@@ -24,11 +36,14 @@ if pgrep -x MacHub >/dev/null 2>&1; then
   sleep 0.3
 fi
 
+# Scripts themselves can carry quarantine if the repo was downloaded.
+clear_quarantine "${ROOT}/scripts"
+
 SIGN_IDENTITY="$("${ROOT}/scripts/resolve-codesign-identity.sh")"
 echo "Codesign identity: ${SIGN_IDENTITY}"
 
 echo "Building MacHub (${CONFIG})…"
-# Build unsigned/ad-hoc in DerivedData; we re-sign the canonical install with a stable identity.
+# Build ad-hoc in DerivedData; re-sign the canonical install with a stable identity.
 xcodebuild \
   -project "${ROOT}/MacHub.xcodeproj" \
   -scheme MacHub \
@@ -63,13 +78,18 @@ if [[ -L "${DIST_APP}" ]] || [[ -e "${DIST_APP}" ]]; then
   rm -rf "${DIST_APP}"
 fi
 
-ditto "${PRODUCT}" "${USER_APP}"
+# Copy without extending attributes that mark the app as downloaded.
+ditto --norsrc --noextattr --noqtn "${PRODUCT}" "${USER_APP}" 2>/dev/null \
+  || ditto "${PRODUCT}" "${USER_APP}"
 
-# Re-sign only the canonical copy with a stable identity (reduces Accessibility TCC churn).
+clear_quarantine "${USER_APP}"
+
+# Re-sign only the canonical copy with a stable identity.
 if [[ "${SIGN_IDENTITY}" == "-" ]]; then
-  codesign --force --deep --sign - --identifier com.local.MacHub "${USER_APP}" >/dev/null
-  echo "WARNING: ad-hoc signature — Accessibility may re-prompt after every rebuild." >&2
+  codesign --force --deep --sign - --identifier com.local.MacHub "${USER_APP}"
+  echo "WARNING: ad-hoc signature — Gatekeeper/Accessibility will be noisy." >&2
 else
+  # Deep sign: nested first is handled by --deep. Keep hardened runtime for consistency with Xcode.
   codesign --force --deep \
     --sign "${SIGN_IDENTITY}" \
     --identifier com.local.MacHub \
@@ -79,13 +99,31 @@ else
     "${USER_APP}"
 fi
 
-codesign --verify --deep --strict "${USER_APP}" >/dev/null
+clear_quarantine "${USER_APP}"
+
+codesign --verify --deep --strict "${USER_APP}"
 SIGN_INFO="$(codesign -dv --verbose=4 "${USER_APP}" 2>&1 || true)"
 CDHASH="$(printf '%s\n' "${SIGN_INFO}" | sed -n 's/^CDHash=//p' | head -1)"
 AUTHORITY="$(printf '%s\n' "${SIGN_INFO}" | sed -n 's/^Authority=//p' | head -1)"
 TEAM="$(printf '%s\n' "${SIGN_INFO}" | sed -n 's/^TeamIdentifier=//p' | head -1)"
+SIGNATURE_LINE="$(printf '%s\n' "${SIGN_INFO}" | sed -n 's/^Signature=//p' | head -1)"
+
+if [[ "${SIGN_IDENTITY}" != "-" ]]; then
+  if [[ "${SIGNATURE_LINE}" == "adhoc" ]] || [[ -z "${AUTHORITY}" ]]; then
+    echo "error: expected Developer signature but got Signature=${SIGNATURE_LINE:-?} Authority=${AUTHORITY:-none}" >&2
+    echo "${SIGN_INFO}" >&2
+    exit 1
+  fi
+  # Pin identity so rebuilds keep the same cert (TCC + Gatekeeper stability).
+  printf '%s\n' "${SIGN_IDENTITY}" >"${PIN_FILE}"
+fi
+
+# Refresh Launch Services for the canonical path only.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+  -f "${USER_APP}" >/dev/null 2>&1 || true
 
 ln -sfn "${USER_APP}" "${DIST_APP}"
+clear_quarantine "${DIST_DIR}"
 
 INSTALLED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${USER_APP}/Contents/Info.plist")"
 INSTALLED_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${USER_APP}/Contents/Info.plist")"
@@ -111,11 +149,13 @@ echo "  identity: ${SIGN_IDENTITY}"
 echo "  authority: ${AUTHORITY:-adhoc}"
 echo "  team: ${TEAM:-none}"
 echo "  CDHash: ${CDHASH:-unknown}"
+echo "  quarantine: cleared (xattr -cr)"
 echo "Project shortcut (symlink):"
 echo "  ${DIST_APP} -> $(readlink "${DIST_APP}")"
 echo
-echo "Launch (only path you should use):"
+echo "Launch:"
 echo "  \"${ROOT}/scripts/open-macHub.sh\""
 echo
-echo "After first install / identity change: System Settings → Privacy & Security → Accessibility"
-echo "enable MacHub once for ${USER_APP}, then relaunch via open-macHub.sh."
+echo "Gatekeeper: local Apple Development builds are NOT notarized (not required)."
+echo "If macOS still warns: xattr -cr \"${USER_APP}\" && open \"${USER_APP}\""
+echo "Or right-click → Open once. Then enable Accessibility for this app only."

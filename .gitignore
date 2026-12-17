@@ -30,6 +30,7 @@ Icon?
 *.p12
 .env
 .env.*
+.codesign-identity
 
 # App runtime data should never be committed
 **/Application Support/MacHub/

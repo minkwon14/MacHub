@@ -1,35 +1,31 @@
 #!/usr/bin/env bash
-# Print a stable codesign identity to stdout (prefer Apple Development / MacHub Local).
-# Used by build-app.sh so Accessibility TCC is not reset by a new ad-hoc CDHash every build.
+# Print a stable codesign identity to stdout.
+# Prefer: MACHUB_CODESIGN_IDENTITY env → project pin file → Apple Development → local cert.
 set -euo pipefail
 
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PIN_FILE="${ROOT}/.codesign-identity"
 LOCAL_NAME="MacHub Local Code Signing"
 
-pick_existing() {
-  # Prefer a dedicated local cert if present.
-  if security find-identity -v -p codesigning 2>/dev/null | grep -F "\"${LOCAL_NAME}\"" >/dev/null; then
-    printf '%s\n' "${LOCAL_NAME}"
-    return 0
-  fi
-  # Then any Apple Development identity (stable Team ID across rebuilds).
-  local dev
-  dev="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -1 || true)"
-  if [[ -n "${dev}" ]]; then
-    printf '%s\n' "${dev}"
-    return 0
-  fi
-  # Developer ID Application if present.
-  local did
-  did="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1 || true)"
-  if [[ -n "${did}" ]]; then
-    printf '%s\n' "${did}"
-    return 0
-  fi
-  return 1
+list_identities() {
+  security find-identity -v -p codesigning 2>/dev/null || true
+}
+
+identity_exists() {
+  local want="$1"
+  list_identities | grep -F "\"${want}\"" >/dev/null
+}
+
+pick_apple_development() {
+  list_identities | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -1 || true
+}
+
+pick_developer_id() {
+  list_identities | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1 || true
 }
 
 ensure_local_cert() {
-  if security find-identity -v -p codesigning 2>/dev/null | grep -F "\"${LOCAL_NAME}\"" >/dev/null; then
+  if identity_exists "${LOCAL_NAME}"; then
     return 0
   fi
 
@@ -50,7 +46,6 @@ EOF
   openssl pkcs12 -export -out "${tmp}/ident.p12" -inkey "${tmp}/key.pem" -in "${tmp}/cert.pem" \
     -passout pass:macHub-local >/dev/null 2>&1
 
-  # Import for codesign use; ignore "already exists".
   security import "${tmp}/ident.p12" \
     -k "${HOME}/Library/Keychains/login.keychain-db" \
     -P macHub-local \
@@ -58,18 +53,51 @@ EOF
     -T /usr/bin/security \
     >/dev/null 2>&1 || true
 
-  # Allow codesign without GUI keychain prompt when possible.
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
     -k "" "${HOME}/Library/Keychains/login.keychain-db" >/dev/null 2>&1 || true
 }
 
-if pick_existing; then
+# 1) Explicit env override
+if [[ -n "${MACHUB_CODESIGN_IDENTITY:-}" ]]; then
+  if identity_exists "${MACHUB_CODESIGN_IDENTITY}" || [[ "${MACHUB_CODESIGN_IDENTITY}" == "-" ]]; then
+    printf '%s\n' "${MACHUB_CODESIGN_IDENTITY}"
+    exit 0
+  fi
+  echo "warning: MACHUB_CODESIGN_IDENTITY not found in keychain: ${MACHUB_CODESIGN_IDENTITY}" >&2
+fi
+
+# 2) Pinned identity from a previous successful build (keeps TCC/Gatekeeper stable)
+if [[ -f "${PIN_FILE}" ]]; then
+  pinned="$(tr -d '\r\n' <"${PIN_FILE}")"
+  if [[ -n "${pinned}" ]] && identity_exists "${pinned}"; then
+    printf '%s\n' "${pinned}"
+    exit 0
+  fi
+fi
+
+# 3) Dedicated local cert
+if identity_exists "${LOCAL_NAME}"; then
+  printf '%s\n' "${LOCAL_NAME}"
   exit 0
 fi
 
+# 4) Apple Development / Developer ID
+dev="$(pick_apple_development)"
+if [[ -n "${dev}" ]]; then
+  printf '%s\n' "${dev}"
+  exit 0
+fi
+did="$(pick_developer_id)"
+if [[ -n "${did}" ]]; then
+  printf '%s\n' "${did}"
+  exit 0
+fi
+
+# 5) Create local cert
 echo "No Apple Development identity found — creating “${LOCAL_NAME}”…" >&2
 ensure_local_cert
-if pick_existing; then
+if identity_exists "${LOCAL_NAME}"; then
+  printf '%s\n' "${LOCAL_NAME}"
   exit 0
 fi
 

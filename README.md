@@ -14,7 +14,7 @@ Local-only macOS menu bar app (Swift + SwiftUI) for a custom clipboard and a fil
 ```bash
 cd ~/Documents/Projects/MacHub
 ./scripts/build-app.sh          # installs + signs with a stable Developer identity when available
-./scripts/open-macHub.sh        # only supported launch path
+./scripts/open-macHub.sh        # only supported launch path (also clears quarantine)
 ```
 
 | Role | Path |
@@ -23,7 +23,24 @@ cd ~/Documents/Projects/MacHub
 | Project shortcut | `~/Documents/Projects/MacHub/dist/MacHub.app` → symlink to canonical |
 | Launch | `./scripts/open-macHub.sh` only |
 
-Menu bar accessory (`LSUIElement`). Install is re-signed with **Apple Development** (or a local “MacHub Local Code Signing” cert) when available so Accessibility trust survives rebuilds better than ad-hoc.
+Menu bar accessory (`LSUIElement`). Install is re-signed with **Apple Development** (pinned in `.codesign-identity`) when available so Accessibility trust survives rebuilds better than ad-hoc.
+
+### Gatekeeper / “malware” warning (local builds)
+
+**Notarization is not required** for this local prototype. Gatekeeper warnings almost always mean the app (or scripts) still have the download quarantine flag.
+
+Exact clear + open:
+
+```bash
+pkill -x MacHub 2>/dev/null || true
+xattr -cr ~/Applications/MacHub.app
+xattr -cr ~/Documents/Projects/MacHub/scripts
+open ~/Applications/MacHub.app
+# preferred:
+~/Documents/Projects/MacHub/scripts/open-macHub.sh
+```
+
+`build-app.sh` already runs `ditto --noqtn` + `xattr -cr` after install and fails if Apple Development signing did not stick. If Finder still blocks once: right-click MacHub → **Open**.
 
 ### Accessibility permission (⌃⌥⌘C selection save)
 
