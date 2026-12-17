@@ -6,7 +6,6 @@ struct MacHubApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        // Menu bar app: no regular windows. Settings open inside the floating panel.
         Settings {
             EmptyView()
         }
@@ -37,12 +36,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKeys.onHotKey = { [weak self] action in
             guard let self else { return }
             switch action {
-            case .clipboard:
-                self.appState.togglePanel(tab: .clipboard)
-            case .vault:
+            case .clipboardSave:
+                _ = self.appState.saveClipboardFromCapture()
+                // Briefly show panel so the flash/status is visible.
+                self.panelController.show(near: self.statusItemController.statusButton)
+            case .clipboardLoad:
+                _ = self.appState.loadClipboardForPaste()
+                self.panelController.show(near: self.statusItemController.statusButton)
+            case .vaultPanel:
                 self.appState.togglePanel(tab: .vault)
+                self.panelController.refreshVisibility(near: self.statusItemController.statusButton)
             }
-            self.panelController.refreshVisibility(near: self.statusItemController.statusButton)
         }
         hotKeys.register(settings: state.settings.hotKeys)
 
@@ -57,7 +61,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        // Ensure storage exists at launch.
         state.vault.ensureVault()
         state.clipboard.reload()
     }

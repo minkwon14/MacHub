@@ -53,7 +53,6 @@ final class AppState {
             selectedTab = tab
         }
         isPanelVisible = true
-        statusMessage = nil
     }
 
     func hidePanel() {
@@ -77,5 +76,39 @@ final class AppState {
 
     func flash(_ message: String) {
         statusMessage = message
+    }
+
+    /// ⌃⌥⌘C — save selection (preferred) or system pasteboard into custom clipboard.
+    @discardableResult
+    func saveClipboardFromCapture() -> Bool {
+        switch SelectionCapture.capturePreferredContent() {
+        case .text(let text, let source):
+            guard clipboard.addText(text) != nil else { return false }
+            flash(source == .selection ? "Saved selection" : "Saved pasteboard text")
+            return true
+        case .image(let image, _):
+            guard clipboard.addImage(image) != nil else { return false }
+            flash("Saved pasteboard image")
+            return true
+        case .empty:
+            flash("Nothing to save (no selection or pasteboard content)")
+            return false
+        }
+    }
+
+    /// ⌃⌥⌘V — put newest clip on the system pasteboard and open the picker panel.
+    @discardableResult
+    func loadClipboardForPaste() -> Bool {
+        showPanel(tab: .clipboard)
+        guard let item = clipboard.items.first else {
+            flash("Clipboard is empty — save with ⌃⌥⌘C")
+            return false
+        }
+        guard clipboard.copyToPasteboard(item) else {
+            flash("Could not load clip to pasteboard")
+            return false
+        }
+        flash("Loaded “\(item.title)” — press ⌘V to paste (or pick another)")
+        return true
     }
 }

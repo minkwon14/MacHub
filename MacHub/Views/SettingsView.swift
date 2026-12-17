@@ -5,19 +5,22 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var appState: AppState
     @State private var recording: RecordingTarget?
-    @State private var draftClipboard: HotKeyChord
+    @State private var draftSave: HotKeyChord
+    @State private var draftLoad: HotKeyChord
     @State private var draftVault: HotKeyChord
     @State private var localMonitor: Any?
     @State private var message: String?
 
     private enum RecordingTarget {
-        case clipboard
+        case save
+        case load
         case vault
     }
 
     init(appState: AppState) {
         self.appState = appState
-        _draftClipboard = State(initialValue: appState.settings.hotKeys.clipboardPanel)
+        _draftSave = State(initialValue: appState.settings.hotKeys.clipboardSave)
+        _draftLoad = State(initialValue: appState.settings.hotKeys.clipboardLoad)
         _draftVault = State(initialValue: appState.settings.hotKeys.vaultPanel)
     }
 
@@ -25,23 +28,17 @@ struct SettingsView: View {
         @Bindable var settings = appState.settings
         Form {
             Section("Hotkeys") {
-                hotKeyRow(
-                    title: "Clipboard panel",
-                    chord: draftClipboard,
-                    target: .clipboard
-                )
-                hotKeyRow(
-                    title: "Vault panel",
-                    chord: draftVault,
-                    target: .vault
-                )
+                hotKeyRow(title: "Save to clipboard", chord: draftSave, target: .save)
+                hotKeyRow(title: "Load / paste picker", chord: draftLoad, target: .load)
+                hotKeyRow(title: "Vault panel", chord: draftVault, target: .vault)
                 HStack {
                     Button("Save Hotkeys") {
                         saveHotKeys()
                     }
                     .disabled(recording != nil)
                     Button("Reset Defaults") {
-                        draftClipboard = HotKeySettings.default.clipboardPanel
+                        draftSave = HotKeySettings.default.clipboardSave
+                        draftLoad = HotKeySettings.default.clipboardLoad
                         draftVault = HotKeySettings.default.vaultPanel
                         saveHotKeys()
                     }
@@ -51,7 +48,7 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text("Click Record, then press a shortcut with at least one modifier. Defaults: ⌃⌥⌘V / ⌃⌥⌘H.")
+                Text("Defaults: ⌃⌥⌘C save, ⌃⌥⌘V load (pasteboard + picker), ⌃⌥⌘H vault. Save prefers selected text when Accessibility allows it.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -92,7 +89,7 @@ struct SettingsView: View {
                 Text("MacHub MVP — local-only menu bar prototype.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("Paste uses the system pasteboard (select item → Paste / click). Accessibility auto-paste is not enabled in this build.")
+                Text("Load puts a clip on the system pasteboard for ⌘V. Accessibility auto-paste into the frontmost app is not enabled.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -140,7 +137,8 @@ struct SettingsView: View {
             guard let chord = HotKeyChord.from(nsEvent: event) else { return event }
             Task { @MainActor in
                 switch target {
-                case .clipboard: draftClipboard = chord
+                case .save: draftSave = chord
+                case .load: draftLoad = chord
                 case .vault: draftVault = chord
                 }
                 stopRecording()
@@ -159,7 +157,11 @@ struct SettingsView: View {
     }
 
     private func saveHotKeys() {
-        let next = HotKeySettings(clipboardPanel: draftClipboard, vaultPanel: draftVault)
+        let next = HotKeySettings(
+            clipboardSave: draftSave,
+            clipboardLoad: draftLoad,
+            vaultPanel: draftVault
+        )
         appState.settings.updateHotKeys(next)
         NotificationCenter.default.post(name: .macHubHotKeysDidChange, object: nil)
         message = "Hotkeys saved."

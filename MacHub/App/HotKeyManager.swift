@@ -26,13 +26,15 @@ private func macHubHotKeyEventHandler(
 
 final class HotKeyManager {
     enum Action: UInt32 {
-        case clipboard = 1
-        case vault = 2
+        case clipboardSave = 1
+        case clipboardLoad = 2
+        case vaultPanel = 3
     }
 
     var onHotKey: ((Action) -> Void)?
 
-    private var clipboardHotKeyRef: EventHotKeyRef?
+    private var saveHotKeyRef: EventHotKeyRef?
+    private var loadHotKeyRef: EventHotKeyRef?
     private var vaultHotKeyRef: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
 
@@ -53,17 +55,27 @@ final class HotKeyManager {
             &eventHandler
         )
 
-        var clipboardID = EventHotKeyID(signature: OSType(0x4D484331), id: Action.clipboard.rawValue)
+        var saveID = EventHotKeyID(signature: OSType(0x4D484331), id: Action.clipboardSave.rawValue)
         RegisterEventHotKey(
-            settings.clipboardPanel.keyCode,
-            settings.clipboardPanel.carbonModifiers,
-            clipboardID,
+            settings.clipboardSave.keyCode,
+            settings.clipboardSave.carbonModifiers,
+            saveID,
             GetApplicationEventTarget(),
             0,
-            &clipboardHotKeyRef
+            &saveHotKeyRef
         )
 
-        var vaultID = EventHotKeyID(signature: OSType(0x4D484332), id: Action.vault.rawValue)
+        var loadID = EventHotKeyID(signature: OSType(0x4D484332), id: Action.clipboardLoad.rawValue)
+        RegisterEventHotKey(
+            settings.clipboardLoad.keyCode,
+            settings.clipboardLoad.carbonModifiers,
+            loadID,
+            GetApplicationEventTarget(),
+            0,
+            &loadHotKeyRef
+        )
+
+        var vaultID = EventHotKeyID(signature: OSType(0x4D484333), id: Action.vaultPanel.rawValue)
         RegisterEventHotKey(
             settings.vaultPanel.keyCode,
             settings.vaultPanel.carbonModifiers,
@@ -75,9 +87,13 @@ final class HotKeyManager {
     }
 
     func unregister() {
-        if let clipboardHotKeyRef {
-            UnregisterEventHotKey(clipboardHotKeyRef)
-            self.clipboardHotKeyRef = nil
+        if let saveHotKeyRef {
+            UnregisterEventHotKey(saveHotKeyRef)
+            self.saveHotKeyRef = nil
+        }
+        if let loadHotKeyRef {
+            UnregisterEventHotKey(loadHotKeyRef)
+            self.loadHotKeyRef = nil
         }
         if let vaultHotKeyRef {
             UnregisterEventHotKey(vaultHotKeyRef)

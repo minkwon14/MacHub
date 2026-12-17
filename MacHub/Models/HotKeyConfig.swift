@@ -69,24 +69,62 @@ struct HotKeyChord: Codable, Equatable, Hashable, Sendable {
         if event.modifierFlags.contains(.option) { mods |= UInt32(optionKey) }
         if event.modifierFlags.contains(.shift) { mods |= UInt32(shiftKey) }
         if event.modifierFlags.contains(.command) { mods |= UInt32(cmdKey) }
-        // Require at least one modifier so typing alone does not bind.
         guard mods != 0 else { return nil }
         return HotKeyChord(keyCode: UInt32(event.keyCode), carbonModifiers: mods)
+    }
+
+    static func controlOptionCommand(_ key: Int) -> HotKeyChord {
+        HotKeyChord(keyCode: UInt32(key), carbonModifiers: UInt32(controlKey | optionKey | cmdKey))
     }
 }
 
 struct HotKeySettings: Codable, Equatable, Sendable {
-    var clipboardPanel: HotKeyChord
+    /// Save selection / system clipboard into MacHub clipboard. Default ⌃⌥⌘C.
+    var clipboardSave: HotKeyChord
+    /// Load last clip to pasteboard + open picker. Default ⌃⌥⌘V.
+    var clipboardLoad: HotKeyChord
+    /// Open vault panel. Default ⌃⌥⌘H.
     var vaultPanel: HotKeyChord
 
     static let `default` = HotKeySettings(
-        clipboardPanel: HotKeyChord(
-            keyCode: UInt32(kVK_ANSI_V),
-            carbonModifiers: UInt32(controlKey | optionKey | cmdKey)
-        ),
-        vaultPanel: HotKeyChord(
-            keyCode: UInt32(kVK_ANSI_H),
-            carbonModifiers: UInt32(controlKey | optionKey | cmdKey)
-        )
+        clipboardSave: .controlOptionCommand(kVK_ANSI_C),
+        clipboardLoad: .controlOptionCommand(kVK_ANSI_V),
+        vaultPanel: .controlOptionCommand(kVK_ANSI_H)
     )
+
+    enum CodingKeys: String, CodingKey {
+        case clipboardSave, clipboardLoad, vaultPanel
+        case clipboardPanel // legacy
+    }
+
+    init(clipboardSave: HotKeyChord, clipboardLoad: HotKeyChord, vaultPanel: HotKeyChord) {
+        self.clipboardSave = clipboardSave
+        self.clipboardLoad = clipboardLoad
+        self.vaultPanel = vaultPanel
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        vaultPanel = try c.decodeIfPresent(HotKeyChord.self, forKey: .vaultPanel)
+            ?? HotKeySettings.default.vaultPanel
+        if let save = try c.decodeIfPresent(HotKeyChord.self, forKey: .clipboardSave),
+           let load = try c.decodeIfPresent(HotKeyChord.self, forKey: .clipboardLoad) {
+            clipboardSave = save
+            clipboardLoad = load
+        } else if let legacy = try c.decodeIfPresent(HotKeyChord.self, forKey: .clipboardPanel) {
+            // Old builds used ⌃⌥⌘V for panel; map to load and use default save.
+            clipboardLoad = legacy
+            clipboardSave = HotKeySettings.default.clipboardSave
+        } else {
+            clipboardSave = HotKeySettings.default.clipboardSave
+            clipboardLoad = HotKeySettings.default.clipboardLoad
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(clipboardSave, forKey: .clipboardSave)
+        try c.encode(clipboardLoad, forKey: .clipboardLoad)
+        try c.encode(vaultPanel, forKey: .vaultPanel)
+    }
 }

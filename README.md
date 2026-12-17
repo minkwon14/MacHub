@@ -5,36 +5,42 @@ Local-only macOS menu bar app (Swift + SwiftUI) for a custom clipboard and a fil
 ## Requirements
 
 - macOS 14+
-- Xcode 16+ (open and run from Xcode)
+- Xcode 16+ (to build)
 
-## Open & run
+## Launch (no Xcode needed after build)
+
+```bash
+cd ~/Documents/Projects/MacHub
+./scripts/build-app.sh          # Release by default; pass Debug for faster builds
+open ~/Documents/Projects/MacHub/dist/MacHub.app
+# or:
+open -a MacHub                  # installs a copy to ~/Applications/MacHub.app
+```
+
+Stable install paths after `./scripts/build-app.sh`:
+
+| Copy | Path |
+| --- | --- |
+| Project | `~/Documents/Projects/MacHub/dist/MacHub.app` |
+| User Applications | `~/Applications/MacHub.app` |
+
+The app is a menu bar accessory (`LSUIElement`): look for the shipping-box icon. Ad-hoc signed for local use (`codesign -`).
+
+### Xcode (optional)
 
 ```bash
 open ~/Documents/Projects/MacHub/MacHub.xcodeproj
 ```
 
-In Xcode: select the **MacHub** scheme → **My Mac** → Run (⌘R).
-
-Or build from the terminal:
-
-```bash
-cd ~/Documents/Projects/MacHub
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  xcodebuild -scheme MacHub -configuration Debug \
-  -derivedDataPath build/DerivedData build
-open build/DerivedData/Build/Products/Debug/MacHub.app
-```
-
-The app is a menu bar accessory (`LSUIElement`): look for the shipping-box icon in the menu bar.
-
 ## Defaults
 
 | Action | Hotkey |
 | --- | --- |
-| Clipboard panel | ⌃⌥⌘V |
+| Save selection / pasteboard → custom clipboard | ⌃⌥⌘C |
+| Load last clip to pasteboard + open picker | ⌃⌥⌘V |
 | Vault panel | ⌃⌥⌘H |
 
-Hotkeys are remappable in the Settings tab.
+Hotkeys are remappable in Settings. Save prefers focused-app **selected text** when Accessibility allows it; otherwise uses the system pasteboard (text or image).
 
 ## Storage
 
@@ -46,14 +52,14 @@ Hotkeys are remappable in the Settings tab.
 
 Directories use `0700` permissions; payload/index files use `0600`. The vault folder includes `.metadata_never_index` so Spotlight skips it in normal search.
 
-## MVP behavior
+## Behavior
 
-- **Menu bar**: click toggles the panel; right-click opens a small menu; drag-enter opens the panel.
-- **Clipboard**: save text/images (drop, or “Save Clipboard”), list, edit text clips, delete, **Paste** copies to the system pasteboard for ⌘V.
-- **Vault**: drop files with Copy/Move (segmented default + ⌥ Option to move when enabled); open/reveal/delete; open vault folder in Finder.
+- **Menu bar**: click toggles the panel; right-click menu; drag-enter opens the panel.
+- **Clipboard**: save via hotkey / drop / “Save Clipboard”; list, edit text, delete; load hotkey + **Paste** use the system pasteboard for ⌘V.
+- **Vault**: drop in (copy/move); **drag out** to Finder; **thumbnails**; **Space** Quick Look; open/reveal/delete.
 - **Settings**: remap hotkeys, vault transfer prefs, paths.
 
-## Stubbed / not in this build
+## Stubbed / deferred
 
-- Accessibility auto-paste (simulating ⌘V into the frontmost app) — items are pasteboard-ready instead.
+- Accessibility auto-paste (synthesize ⌘V into the frontmost app) — load puts content on the pasteboard instead.
 - App Store packaging, sandboxing, cloud sync, encryption beyond filesystem permissions.
