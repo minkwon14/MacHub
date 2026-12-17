@@ -121,17 +121,83 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Place the panel in empty space near the pointer — not under it.
+    /// Prefer right of the pointer; fall back left, then below/above as needed.
     private func positionNearMouse(_ panel: NSPanel) {
         let mouse = NSEvent.mouseLocation
-        // Place panel so the pointer sits near the top-center of the panel.
-        let x = mouse.x - panel.frame.width / 2
-        let y = mouse.y - panel.frame.height + 24
-        panel.setFrameOrigin(clampOrigin(NSPoint(x: x, y: y), for: panel))
+        let size = panel.frame.size
+        let gap: CGFloat = 14
+        let margin: CGFloat = 8
+
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else {
+            panel.setFrameOrigin(NSPoint(x: mouse.x + gap, y: mouse.y - size.height / 2))
+            return
+        }
+
+        let minX = visible.minX + margin
+        let minY = visible.minY + margin
+        let maxX = visible.maxX - size.width - margin
+        let maxY = visible.maxY - size.height - margin
+
+        let rightX = mouse.x + gap
+        let leftX = mouse.x - gap - size.width
+        let roomRight = visible.maxX - (mouse.x + gap)
+        let roomLeft = (mouse.x - gap) - visible.minX
+
+        // Horizontal preference: right, then left, else side with more room (clamped).
+        let preferredX: CGFloat
+        if roomRight >= size.width {
+            preferredX = rightX
+        } else if roomLeft >= size.width {
+            preferredX = leftX
+        } else if roomRight >= roomLeft {
+            preferredX = min(max(minX, rightX), maxX)
+        } else {
+            preferredX = min(max(minX, leftX), maxX)
+        }
+
+        // Vertically center on the pointer when sitting beside it.
+        var preferredY = mouse.y - size.height / 2
+        preferredY = min(max(minY, preferredY), maxY)
+
+        var origin = NSPoint(x: preferredX, y: preferredY)
+        var frame = NSRect(origin: origin, size: size)
+
+        // If clamping put the panel over the pointer, shift below then above.
+        if frame.insetBy(dx: -2, dy: -2).contains(mouse) {
+            let belowY = mouse.y - gap - size.height
+            let aboveY = mouse.y + gap
+            if belowY >= minY {
+                origin.y = belowY
+            } else if aboveY <= maxY {
+                origin.y = aboveY
+            } else {
+                // Pick whichever keeps more of the panel on-screen and clear of the pointer.
+                let clampedBelow = min(max(minY, belowY), maxY)
+                let clampedAbove = min(max(minY, aboveY), maxY)
+                let belowFrame = NSRect(origin: NSPoint(x: origin.x, y: clampedBelow), size: size)
+                origin.y = belowFrame.insetBy(dx: -2, dy: -2).contains(mouse) ? clampedAbove : clampedBelow
+            }
+            // Also nudge horizontally if still overlapping after vertical move.
+            frame = NSRect(origin: origin, size: size)
+            if frame.insetBy(dx: -2, dy: -2).contains(mouse) {
+                if roomRight >= roomLeft {
+                    origin.x = min(max(minX, mouse.x + gap), maxX)
+                } else {
+                    origin.x = min(max(minX, mouse.x - gap - size.width), maxX)
+                }
+            }
+        }
+
+        origin.x = min(max(minX, origin.x), maxX)
+        origin.y = min(max(minY, origin.y), maxY)
+        panel.setFrameOrigin(origin)
     }
 
     private func clampOrigin(_ origin: NSPoint, for panel: NSPanel) -> NSPoint {
-        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
-            ?? NSScreen.main
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
         guard let visible = screen?.visibleFrame else {
             return NSPoint(x: max(12, origin.x), y: max(40, origin.y))
         }
