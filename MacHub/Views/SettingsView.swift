@@ -86,6 +86,20 @@ struct SettingsView: View {
             }
 
             Section("About") {
+                LabeledContent("Version") {
+                    Text(AppVersion.marketing)
+                        .font(.body.monospaced())
+                        .textSelection(.enabled)
+                }
+                LabeledContent("Build") {
+                    Text(AppVersion.build)
+                        .font(.body.monospaced())
+                        .textSelection(.enabled)
+                }
+                Text(AppVersion.summaryLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
                 Text("MacHub MVP — local-only menu bar prototype.")
                     .font(.caption)
                     .foregroundStyle(.secondary)

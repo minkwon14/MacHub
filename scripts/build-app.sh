@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build MacHub.app and install to the canonical path: ~/Applications/MacHub.app
+# Build MacHub.app and force-install to the canonical path: ~/Applications/MacHub.app
 # (dist/MacHub.app is a symlink to that copy so TCC identity stays consistent.)
 set -euo pipefail
 
@@ -17,7 +17,12 @@ export DEVELOPER_DIR="${DEV_DIR}"
 
 echo "Quitting any running MacHub instances…"
 pkill -x MacHub 2>/dev/null || true
-sleep 0.3
+# Also quit anything launched from other DerivedData paths.
+sleep 0.4
+if pgrep -x MacHub >/dev/null 2>&1; then
+  killall -9 MacHub 2>/dev/null || true
+  sleep 0.3
+fi
 
 echo "Building MacHub (${CONFIG})…"
 xcodebuild \
@@ -35,26 +40,68 @@ if [[ ! -d "${PRODUCT}" ]]; then
   exit 1
 fi
 
+PRODUCT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${PRODUCT}/Contents/Info.plist")"
+PRODUCT_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${PRODUCT}/Contents/Info.plist")"
+PRODUCT_MD5="$(md5 -q "${PRODUCT}/Contents/MacOS/MacHub")"
+
+echo "Built product: version ${PRODUCT_VERSION} build ${PRODUCT_BUILD}"
+echo "  ${PRODUCT}"
+echo "  md5 ${PRODUCT_MD5}"
+
 mkdir -p "${USER_APPS}" "${DIST_DIR}"
+
+# Force-replace canonical install (never leave a stale symlink or partial tree).
+if [[ -L "${USER_APP}" ]]; then
+  echo "Removing stale symlink at ${USER_APP}"
+  rm -f "${USER_APP}"
+fi
 rm -rf "${USER_APP}"
 # Remove previous dist app or symlink
-rm -rf "${DIST_APP}"
+if [[ -L "${DIST_APP}" ]] || [[ -e "${DIST_APP}" ]]; then
+  rm -rf "${DIST_APP}"
+fi
 
+# Fresh directory copy (not a symlink).
 ditto "${PRODUCT}" "${USER_APP}"
+
 # One ad-hoc sign on the canonical copy only (avoid dual mismatched signatures).
 codesign --force --deep --sign - --identifier com.local.MacHub "${USER_APP}" >/dev/null
 
 # dist/ points at the same binary identity users should launch.
-ln -s "${USER_APP}" "${DIST_APP}"
+ln -sfn "${USER_APP}" "${DIST_APP}"
+
+INSTALLED_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${USER_APP}/Contents/Info.plist")"
+INSTALLED_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "${USER_APP}/Contents/Info.plist")"
+INSTALLED_MD5="$(md5 -q "${USER_APP}/Contents/MacOS/MacHub")"
+GIT_SHA="$(git -C "${ROOT}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+
+if [[ "${INSTALLED_VERSION}" != "${PRODUCT_VERSION}" ]] || [[ "${INSTALLED_BUILD}" != "${PRODUCT_BUILD}" ]]; then
+  echo "error: installed version/build mismatch after ditto" >&2
+  echo "  product  ${PRODUCT_VERSION} (${PRODUCT_BUILD})" >&2
+  echo "  installed ${INSTALLED_VERSION} (${INSTALLED_BUILD})" >&2
+  exit 1
+fi
+
+if [[ ! -d "${USER_APP}" ]] || [[ -L "${USER_APP}" ]]; then
+  echo "error: ${USER_APP} must be a real app bundle directory, not a symlink" >&2
+  exit 1
+fi
 
 echo
-echo "Canonical app (launch this one):"
+echo "Installed (canonical — launch this one):"
 echo "  ${USER_APP}"
+echo "  version ${INSTALLED_VERSION}  build ${INSTALLED_BUILD}  git ${GIT_SHA}"
+echo "  md5 ${INSTALLED_MD5}"
 echo "Project shortcut (symlink):"
-echo "  ${DIST_APP} -> ${USER_APP}"
+echo "  ${DIST_APP} -> $(readlink "${DIST_APP}")"
+echo
+echo "Confirm:"
+echo "  defaults read \"${USER_APP}/Contents/Info\" CFBundleShortVersionString"
+echo "  defaults read \"${USER_APP}/Contents/Info\" CFBundleVersion"
+echo "  # In app: Settings → About → Version / Build"
 echo
 echo "Launch:"
-echo "  open -a MacHub"
+echo "  \"${ROOT}/scripts/open-macHub.sh\""
 echo "  open \"${USER_APP}\""
 echo
 echo "Note: ad-hoc rebuilds change the code signature. After rebuilding, if"

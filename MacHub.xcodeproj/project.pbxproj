@@ -28,6 +28,7 @@
 		A10000000000000000000013 /* QuickLookController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* QuickLookController.swift */; };
 		A10000000000000000000014 /* FileDropResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* FileDropResolver.swift */; };
 		A10000000000000000000015 /* VaultListDropOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* VaultListDropOverlay.swift */; };
+		A10000000000000000000016 /* AppVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* AppVersion.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -54,6 +55,7 @@
 		A20000000000000000000015 /* QuickLookController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLookController.swift; sourceTree = "<group>"; };
 		A20000000000000000000016 /* FileDropResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDropResolver.swift; sourceTree = "<group>"; };
 		A20000000000000000000017 /* VaultListDropOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VaultListDropOverlay.swift; sourceTree = "<group>"; };
+		A20000000000000000000018 /* AppVersion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppVersion.swift; sourceTree = "<group>"; };
 		A30000000000000000000001 /* MacHub.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacHub.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -130,6 +132,7 @@
 				A20000000000000000000013 /* SelectionCapture.swift */,
 				A20000000000000000000014 /* ThumbnailCache.swift */,
 				A20000000000000000000016 /* FileDropResolver.swift */,
+				A20000000000000000000018 /* AppVersion.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -235,6 +238,7 @@
 				A10000000000000000000013 /* QuickLookController.swift in Sources */,
 				A10000000000000000000014 /* FileDropResolver.swift in Sources */,
 				A10000000000000000000015 /* VaultListDropOverlay.swift in Sources */,
+				A10000000000000000000016 /* AppVersion.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -281,7 +285,7 @@
 				CODE_SIGN_ENTITLEMENTS = MacHub/MacHub.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MacHub/Info.plist;
@@ -289,7 +293,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.local.MacHub;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -304,7 +308,7 @@
 				CODE_SIGN_ENTITLEMENTS = MacHub/MacHub.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MacHub/Info.plist;
@@ -312,7 +316,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.local.MacHub;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
