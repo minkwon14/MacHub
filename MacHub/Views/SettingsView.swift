@@ -54,6 +54,15 @@ struct SettingsView: View {
             }
 
             Section("Vault") {
+                Picker("Content view", selection: $settings.vaultContentViewMode) {
+                    ForEach(VaultContentViewMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .onChange(of: settings.vaultContentViewMode) { _, _ in
+                    settings.save()
+                }
+
                 Picker("Default drop action", selection: $settings.defaultVaultTransfer) {
                     ForEach(VaultTransferMode.allCases) { mode in
                         Text(mode.title).tag(mode)

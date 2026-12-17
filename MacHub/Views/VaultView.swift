@@ -12,14 +12,32 @@ struct VaultView: View {
     @State private var dropHint: String?
 
     private let dropTypes: [UTType] = [.fileURL, .url]
+    private let iconGridColumns = [GridItem(.adaptive(minimum: 92), spacing: 12)]
 
     var body: some View {
         @Bindable var settings = settings
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 10) {
                 Text("File Vault")
                     .font(.subheadline.weight(.semibold))
+
+                Picker("View", selection: $settings.vaultContentViewMode) {
+                    ForEach(VaultContentViewMode.allCases) { mode in
+                        Image(systemName: mode.systemImage)
+                            .tag(mode)
+                            .help(mode.title)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 88)
+                .labelsHidden()
+                .help("List or Icons view (preference is saved)")
+                .onChange(of: settings.vaultContentViewMode) { _, _ in
+                    settings.save()
+                }
+
                 Spacer()
+
                 Picker("Finder drop", selection: $settings.defaultVaultTransfer) {
                     ForEach(VaultTransferMode.allCases) { mode in
                         Text(mode.title).tag(mode)
@@ -35,7 +53,7 @@ struct VaultView: View {
 
             breadcrumbBar
 
-            Text("Drop from Finder anywhere on the list · onto a folder to move in · onto Back/.. to move up · ⌥ copies.")
+            Text("Drop from Finder anywhere on the content · onto a folder to move in · onto Back/.. to move up · ⌥ copies.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -58,116 +76,38 @@ struct VaultView: View {
                 }
             }
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if !store.isAtRoot {
-                        ParentFolderRow(isTargeted: parentDropTargeted)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                store.goUp()
-                                selection = nil
-                                thumbnails.invalidate()
-                            }
-                            .onDrop(of: dropTypes, isTargeted: $parentDropTargeted) { providers in
-                                let parent = store.currentDirectory.deletingLastPathComponent()
-                                return handleDrop(providers: providers, into: parent)
-                            }
-                        Divider().opacity(0.35)
+            contentScroll
+                .focusable()
+                .onKeyPress(.space) {
+                    guard let selected = selectedEntry else { return .ignored }
+                    if selected.isDirectory {
+                        store.enterFolder(selected)
+                        selection = nil
+                        thumbnails.invalidate()
+                    } else {
+                        quickLook(startingAt: selected)
                     }
-
-                    ForEach(store.entries) { entry in
-                        VaultRow(
-                            entry: entry,
-                            isSelected: selection == entry.url,
-                            thumbnail: thumbnails.image(for: entry.url, isDirectory: entry.isDirectory),
-                            onSelect: { selection = entry.url },
-                            onOpen: { activate(entry) },
-                            onDropProviders: { providers in
-                                // Folder row → into that folder; file row → current folder.
-                                handleDrop(
-                                    providers: providers,
-                                    into: entry.isDirectory ? entry.url : store.currentDirectory
-                                )
-                            }
-                        )
-                        .draggable(entry.url)
-                        .contextMenu {
-                            if entry.isDirectory {
-                                Button("Open Folder") { store.enterFolder(entry) }
-                            }
-                            Button(entry.isDirectory ? "Open in Default App" : "Open") {
-                                store.openExternally(entry)
-                            }
-                            Button("Reveal in Finder") { store.revealInFinder(entry) }
-                            Button("Quick Look") { quickLook(startingAt: entry) }
-                            Button("Delete", role: .destructive) { store.delete(entry) }
-                        }
-
-                        Divider().opacity(0.35)
+                    return .handled
+                }
+                .onKeyPress(.return) {
+                    guard let selected = selectedEntry else { return .ignored }
+                    activate(selected)
+                    return .handled
+                }
+                .onAppear {
+                    if selection == nil {
+                        selection = store.entries.first?.url
                     }
-
-                    // Remaining empty space in the list is a drop target for the current folder.
-                    Color.clear
-                        .frame(maxWidth: .infinity, minHeight: max(160, CGFloat(store.entries.isEmpty ? 220 : 120)))
-                        .contentShape(Rectangle())
-                        .onDrop(of: dropTypes, isTargeted: $isTargeted) { providers in
-                            handleDrop(providers: providers, into: store.currentDirectory)
-                        }
-                        .overlay {
-                            if store.entries.isEmpty {
-                                ContentUnavailableView(
-                                    store.isAtRoot ? "Vault is empty" : "Folder is empty",
-                                    systemImage: "archivebox",
-                                    description: Text(
-                                        store.isAtRoot
-                                            ? "Drop files onto this list."
-                                            : "Drop files here, or onto Back / .. to move up."
-                                    )
-                                )
-                                .allowsHitTesting(false)
-                            }
-                        }
                 }
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, minHeight: 280, alignment: .top)
-                .contentShape(Rectangle())
-                .onDrop(of: dropTypes, isTargeted: $isTargeted) { providers in
-                    handleDrop(providers: providers, into: store.currentDirectory)
+                .onChange(of: store.entries) { _, entries in
+                    if let selection, entries.contains(where: { $0.url == selection }) {
+                        return
+                    }
+                    self.selection = entries.first?.url
                 }
-            }
-            .focusable()
-            .onKeyPress(.space) {
-                guard let selected = selectedEntry else { return .ignored }
-                if selected.isDirectory {
-                    store.enterFolder(selected)
-                    selection = nil
-                    thumbnails.invalidate()
-                } else {
-                    quickLook(startingAt: selected)
-                }
-                return .handled
-            }
-            .onKeyPress(.return) {
-                guard let selected = selectedEntry else { return .ignored }
-                activate(selected)
-                return .handled
-            }
-            .onAppear {
-                if selection == nil {
-                    selection = store.entries.first?.url
-                }
-            }
-            .onChange(of: store.entries) { _, entries in
-                if let selection, entries.contains(where: { $0.url == selection }) {
-                    return
-                }
-                self.selection = entries.first?.url
-            }
-            // No AppKit overlay: it intercepted clicks (stale drag pasteboard → hitTest claimed
-            // the view) and broke folder open. SwiftUI onDrop on rows / empty space / chrome is enough.
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.03)))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.03)))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -185,6 +125,149 @@ struct VaultView: View {
                     .padding(8)
             }
         }
+    }
+
+    @ViewBuilder
+    private var contentScroll: some View {
+        ScrollView {
+            Group {
+                switch settings.vaultContentViewMode {
+                case .list:
+                    listContent
+                case .icons:
+                    iconsContent
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 280, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .onDrop(of: dropTypes, isTargeted: $isTargeted) { providers in
+                handleDrop(providers: providers, into: store.currentDirectory)
+            }
+        }
+    }
+
+    private var listContent: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            if !store.isAtRoot {
+                ParentFolderRow(isTargeted: parentDropTargeted)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        goUp()
+                    }
+                    .onDrop(of: dropTypes, isTargeted: $parentDropTargeted) { providers in
+                        handleDrop(providers: providers, into: parentDirectory)
+                    }
+                Divider().opacity(0.35)
+            }
+
+            ForEach(store.entries) { entry in
+                VaultRow(
+                    entry: entry,
+                    isSelected: selection == entry.url,
+                    thumbnail: thumbnails.image(for: entry.url, isDirectory: entry.isDirectory, pointSize: 40),
+                    onSelect: { selection = entry.url },
+                    onOpen: { activate(entry) },
+                    onDropProviders: { providers in
+                        handleDrop(
+                            providers: providers,
+                            into: entry.isDirectory ? entry.url : store.currentDirectory
+                        )
+                    }
+                )
+                .draggable(entry.url)
+                .contextMenu { entryContextMenu(entry) }
+
+                Divider().opacity(0.35)
+            }
+
+            emptyDropZone
+        }
+    }
+
+    private var iconsContent: some View {
+        LazyVGrid(columns: iconGridColumns, alignment: .leading, spacing: 12) {
+            if !store.isAtRoot {
+                ParentFolderIcon(isTargeted: parentDropTargeted)
+                    .contentShape(Rectangle())
+                    .onTapGesture { goUp() }
+                    .onDrop(of: dropTypes, isTargeted: $parentDropTargeted) { providers in
+                        handleDrop(providers: providers, into: parentDirectory)
+                    }
+            }
+
+            ForEach(store.entries) { entry in
+                VaultIconCell(
+                    entry: entry,
+                    isSelected: selection == entry.url,
+                    thumbnail: thumbnails.image(for: entry.url, isDirectory: entry.isDirectory, pointSize: 72),
+                    onSelect: { selection = entry.url },
+                    onOpen: { activate(entry) },
+                    onDropProviders: { providers in
+                        handleDrop(
+                            providers: providers,
+                            into: entry.isDirectory ? entry.url : store.currentDirectory
+                        )
+                    }
+                )
+                .draggable(entry.url)
+                .contextMenu { entryContextMenu(entry) }
+            }
+        }
+        .overlay(alignment: .top) {
+            if store.entries.isEmpty {
+                emptyStateLabel
+                    .padding(.top, store.isAtRoot ? 48 : 120)
+                    .allowsHitTesting(false)
+            }
+        }
+        .background {
+            Color.clear
+                .frame(maxWidth: .infinity, minHeight: max(160, CGFloat(store.entries.isEmpty ? 220 : 80)))
+                .contentShape(Rectangle())
+                .onDrop(of: dropTypes, isTargeted: $isTargeted) { providers in
+                    handleDrop(providers: providers, into: store.currentDirectory)
+                }
+        }
+    }
+
+    private var emptyDropZone: some View {
+        Color.clear
+            .frame(maxWidth: .infinity, minHeight: max(160, CGFloat(store.entries.isEmpty ? 220 : 120)))
+            .contentShape(Rectangle())
+            .onDrop(of: dropTypes, isTargeted: $isTargeted) { providers in
+                handleDrop(providers: providers, into: store.currentDirectory)
+            }
+            .overlay {
+                if store.entries.isEmpty {
+                    emptyStateLabel
+                }
+            }
+    }
+
+    private var emptyStateLabel: some View {
+        ContentUnavailableView(
+            store.isAtRoot ? "Vault is empty" : "Folder is empty",
+            systemImage: "archivebox",
+            description: Text(
+                store.isAtRoot
+                    ? "Drop files onto this area."
+                    : "Drop files here, or onto Back / .. to move up."
+            )
+        )
+    }
+
+    @ViewBuilder
+    private func entryContextMenu(_ entry: VaultEntry) -> some View {
+        if entry.isDirectory {
+            Button("Open Folder") { store.enterFolder(entry) }
+        }
+        Button(entry.isDirectory ? "Open in Default App" : "Open") {
+            store.openExternally(entry)
+        }
+        Button("Reveal in Finder") { store.revealInFinder(entry) }
+        Button("Quick Look") { quickLook(startingAt: entry) }
+        Button("Delete", role: .destructive) { store.delete(entry) }
     }
 
     /// Back / `..` control — also a drop target to move items to the parent folder.
@@ -205,14 +288,11 @@ struct VaultView: View {
             .contentShape(Rectangle())
             .onTapGesture {
                 guard enabled else { return }
-                store.goUp()
-                selection = nil
-                thumbnails.invalidate()
+                goUp()
             }
             .onDrop(of: dropTypes, isTargeted: enabled ? $parentDropTargeted : .constant(false)) { providers in
                 guard enabled else { return false }
-                let parent = store.currentDirectory.deletingLastPathComponent()
-                return handleDrop(providers: providers, into: parent)
+                return handleDrop(providers: providers, into: parentDirectory)
             }
             .help(enabled ? "Go up, or drop items here to move them to the parent folder" : "Already at vault root")
     }
@@ -269,7 +349,6 @@ struct VaultView: View {
         destination: URL,
         onTap: @escaping () -> Void
     ) -> some View {
-        // Non-current crumbs are drop targets (move into that folder / ancestor).
         let canDrop = !isCurrent
         DroppableBreadcrumb(
             title: title,
@@ -283,9 +362,19 @@ struct VaultView: View {
         )
     }
 
+    private var parentDirectory: URL {
+        store.currentDirectory.deletingLastPathComponent()
+    }
+
     private var selectedEntry: VaultEntry? {
         guard let selection else { return nil }
         return store.entries.first { $0.url == selection }
+    }
+
+    private func goUp() {
+        store.goUp()
+        selection = nil
+        thumbnails.invalidate()
     }
 
     private func activate(_ entry: VaultEntry) {
@@ -373,6 +462,34 @@ private struct ParentFolderRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 6)
+                .fill(isTargeted ? Color.accentColor.opacity(0.12) : Color.clear)
+        )
+        .help("Go up, or drop items here to move them to the parent folder")
+    }
+}
+
+private struct ParentFolderIcon: View {
+    var isTargeted: Bool
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "folder.fill")
+                .font(.system(size: 36))
+                .foregroundStyle(isTargeted ? Color.accentColor : .secondary)
+                .frame(width: 72, height: 72)
+            Text("..")
+                .font(.caption)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+            Text(isTargeted ? "Drop to parent" : "Parent")
+                .font(.caption2)
+                .foregroundStyle(isTargeted ? Color.accentColor : .secondary)
+                .lineLimit(1)
+        }
+        .frame(width: 92)
+        .padding(6)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
                 .fill(isTargeted ? Color.accentColor.opacity(0.12) : Color.clear)
         )
         .help("Go up, or drop items here to move them to the parent folder")
@@ -468,7 +585,7 @@ private struct VaultRow: View {
                 .buttonStyle(.plain)
                 .help("Open folder")
             }
-            Button(entry.isDirectory ? "Open" : "Open", action: onOpen)
+            Button("Open", action: onOpen)
                 .controlSize(.small)
         }
         .padding(.horizontal, 10)
@@ -483,12 +600,68 @@ private struct VaultRow: View {
                 )
         )
         .contentShape(Rectangle())
-        // Double-click first so it isn’t swallowed by the single-click recognizer.
         .onTapGesture(count: 2, perform: onOpen)
         .onTapGesture(count: 1, perform: onSelect)
-        // Every row accepts Finder drops: folders → into folder; files → current folder via parent handler.
         .onDrop(of: [.fileURL, .url], isTargeted: $isTargeted) { providers in
             onDropProviders(providers)
         }
+    }
+}
+
+private struct VaultIconCell: View {
+    let entry: VaultEntry
+    var isSelected: Bool
+    let thumbnail: NSImage
+    var onSelect: () -> Void
+    var onOpen: () -> Void
+    var onDropProviders: ([NSItemProvider]) -> Bool
+
+    @State private var isTargeted = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(nsImage: thumbnail)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 72, height: 72)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(
+                            isTargeted ? Color.accentColor : (isSelected ? Color.accentColor.opacity(0.7) : Color.clear),
+                            lineWidth: isTargeted || isSelected ? 2 : 0
+                        )
+                }
+
+            Text(entry.name)
+                .font(.caption)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 88)
+
+            if entry.isDirectory {
+                Text(isTargeted ? "Drop here" : "Folder")
+                    .font(.caption2)
+                    .foregroundStyle(isTargeted ? Color.accentColor : .secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: 92)
+        .padding(6)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(
+                    isTargeted
+                        ? Color.accentColor.opacity(0.12)
+                        : (isSelected ? Color.accentColor.opacity(0.08) : Color.clear)
+                )
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2, perform: onOpen)
+        .onTapGesture(count: 1, perform: onSelect)
+        .onDrop(of: [.fileURL, .url], isTargeted: $isTargeted) { providers in
+            onDropProviders(providers)
+        }
+        .help(entry.isDirectory ? "Double-click to open folder" : entry.name)
     }
 }

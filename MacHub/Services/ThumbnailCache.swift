@@ -5,21 +5,27 @@ import Observation
 @MainActor
 @Observable
 final class ThumbnailCache {
-    private var images: [URL: NSImage] = [:]
-    private var inFlight: Set<URL> = []
+    private var images: [CacheKey: NSImage] = [:]
+    private var inFlight: Set<CacheKey> = []
 
-    func image(for url: URL, isDirectory: Bool) -> NSImage {
-        if let cached = images[url] {
+    private struct CacheKey: Hashable {
+        let url: URL
+        let pointSize: Int
+    }
+
+    func image(for url: URL, isDirectory: Bool, pointSize: CGFloat = 40) -> NSImage {
+        let key = CacheKey(url: url, pointSize: Int(pointSize.rounded()))
+        if let cached = images[key] {
             return cached
         }
         let fallback = NSWorkspace.shared.icon(forFile: url.path)
-        fallback.size = NSSize(width: 40, height: 40)
+        fallback.size = NSSize(width: pointSize, height: pointSize)
         if !isDirectory {
-            requestThumbnail(for: url)
+            requestThumbnail(for: url, pointSize: pointSize, key: key)
         } else {
-            images[url] = fallback
+            images[key] = fallback
         }
-        return images[url] ?? fallback
+        return images[key] ?? fallback
     }
 
     func invalidate() {
@@ -27,11 +33,12 @@ final class ThumbnailCache {
         inFlight.removeAll()
     }
 
-    private func requestThumbnail(for url: URL) {
-        guard !inFlight.contains(url) else { return }
-        inFlight.insert(url)
+    private func requestThumbnail(for url: URL, pointSize: CGFloat, key: CacheKey) {
+        guard !inFlight.contains(key) else { return }
+        inFlight.insert(key)
 
-        let size = CGSize(width: 80, height: 80)
+        let pixelSide = max(pointSize * 2, 80)
+        let size = CGSize(width: pixelSide, height: pixelSide)
         let scale = NSScreen.main?.backingScaleFactor ?? 2
         let request = QLThumbnailGenerator.Request(
             fileAt: url,
@@ -42,14 +49,14 @@ final class ThumbnailCache {
         QLThumbnailGenerator.shared.generateRepresentations(for: request) { [weak self] representation, _, error in
             Task { @MainActor in
                 guard let self else { return }
-                self.inFlight.remove(url)
+                self.inFlight.remove(key)
                 if let cgImage = representation?.cgImage {
-                    let image = NSImage(cgImage: cgImage, size: NSSize(width: size.width / 2, height: size.height / 2))
-                    self.images[url] = image
+                    let image = NSImage(cgImage: cgImage, size: NSSize(width: pointSize, height: pointSize))
+                    self.images[key] = image
                 } else if error != nil {
                     let icon = NSWorkspace.shared.icon(forFile: url.path)
-                    icon.size = NSSize(width: 40, height: 40)
-                    self.images[url] = icon
+                    icon.size = NSSize(width: pointSize, height: pointSize)
+                    self.images[key] = icon
                 }
             }
         }

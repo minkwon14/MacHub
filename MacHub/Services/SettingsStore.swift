@@ -21,6 +21,7 @@ final class SettingsStore {
     private(set) var hotKeys: HotKeySettings
     var defaultVaultTransfer: VaultTransferMode = .copy
     var preferMoveWithOptionModifier: Bool = true
+    var vaultContentViewMode: VaultContentViewMode = .list
     var panelSize: PanelSizePreference = .default
 
     private let fileURL: URL
@@ -61,6 +62,7 @@ final class SettingsStore {
         var hotKeys: HotKeySettings
         var defaultVaultTransfer: String
         var preferMoveWithOptionModifier: Bool
+        var vaultContentViewMode: String?
         var panelSize: PanelSizePreference?
     }
 
@@ -76,9 +78,11 @@ final class SettingsStore {
             hotKeys = disk.hotKeys
             defaultVaultTransfer = VaultTransferMode(rawValue: disk.defaultVaultTransfer) ?? .copy
             preferMoveWithOptionModifier = disk.preferMoveWithOptionModifier
+            vaultContentViewMode = VaultContentViewMode(rawValue: disk.vaultContentViewMode ?? "") ?? .list
             panelSize = disk.panelSize ?? .default
         } catch {
             hotKeys = .default
+            vaultContentViewMode = .list
             panelSize = .default
         }
     }
@@ -90,6 +94,7 @@ final class SettingsStore {
                 hotKeys: hotKeys,
                 defaultVaultTransfer: defaultVaultTransfer.rawValue,
                 preferMoveWithOptionModifier: preferMoveWithOptionModifier,
+                vaultContentViewMode: vaultContentViewMode.rawValue,
                 panelSize: panelSize
             )
             let data = try encoder.encode(disk)
@@ -114,6 +119,27 @@ enum VaultTransferMode: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .copy: return "Copy"
         case .move: return "Move"
+        }
+    }
+}
+
+enum VaultContentViewMode: String, CaseIterable, Identifiable, Sendable {
+    case list
+    case icons
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .list: return "List"
+        case .icons: return "Icons"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .list: return "list.bullet"
+        case .icons: return "square.grid.2x2"
         }
     }
 }
