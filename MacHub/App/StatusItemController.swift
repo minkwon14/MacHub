@@ -91,7 +91,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     private func handleDragEntered() {
-        appState.showPanel(tab: .clipboard)
+        appState.showPanel(tab: .vault)
         panelController.show(near: statusButton)
     }
 

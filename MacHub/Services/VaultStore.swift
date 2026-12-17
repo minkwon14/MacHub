@@ -127,37 +127,95 @@ final class VaultStore {
         reload()
     }
 
+    func isInsideVault(_ url: URL) -> Bool {
+        isPathInsideVault(url)
+    }
+
+    /// Stash into the current folder (Finder / menu-bar drops).
     @discardableResult
     func stash(urls: [URL], mode: VaultTransferMode) -> Int {
+        transfer(urls: urls, into: currentDirectory, mode: mode)
+    }
+
+    /// Stash into a specific folder (e.g. drop onto a folder row).
+    @discardableResult
+    func stash(urls: [URL], into destinationFolder: URL, mode: VaultTransferMode) -> Int {
+        guard isPathInsideVault(destinationFolder) else { return 0 }
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: destinationFolder.path, isDirectory: &isDir),
+              isDir.boolValue else {
+            return 0
+        }
+        return transfer(urls: urls, into: destinationFolder, mode: mode)
+    }
+
+    /// Move/copy items already in the vault (Finder-like internal drag).
+    @discardableResult
+    func relocate(urls: [URL], into destinationFolder: URL, copy: Bool) -> Int {
+        let mode: VaultTransferMode = copy ? .copy : .move
+        return stash(urls: urls, into: destinationFolder, mode: mode)
+    }
+
+    @discardableResult
+    private func transfer(urls: [URL], into destinationFolder: URL, mode: VaultTransferMode) -> Int {
         ensureVault()
         var success = 0
         var failures: [String] = []
+
         for source in urls {
-            let accessed = source.startAccessingSecurityScopedResource()
-            defer { if accessed { source.stopAccessingSecurityScopedResource() } }
+            let standardized = source.standardizedFileURL
+            // Skip no-op drops (onto self or already in target).
+            if standardized.deletingLastPathComponent().standardizedFileURL
+                == destinationFolder.standardizedFileURL {
+                continue
+            }
+            // Don't move a folder into itself / a descendant.
+            if isPathInsideVault(standardized),
+               destinationFolder.path.hasPrefix(standardized.path + "/") {
+                failures.append("\(standardized.lastPathComponent): can’t move a folder into itself")
+                continue
+            }
+
+            let accessed = standardized.startAccessingSecurityScopedResource()
+            defer { if accessed { standardized.stopAccessingSecurityScopedResource() } }
+
+            guard FileManager.default.fileExists(atPath: standardized.path) else {
+                failures.append("\(standardized.lastPathComponent): source missing")
+                continue
+            }
+
             do {
-                let dest = uniqueDestination(for: source.lastPathComponent, in: currentDirectory)
+                let dest = uniqueDestination(for: standardized.lastPathComponent, in: destinationFolder)
+                let internalItem = isPathInsideVault(standardized)
+
                 switch mode {
                 case .copy:
-                    try copyRecursively(from: source, to: dest)
+                    try copyRecursively(from: standardized, to: dest)
                 case .move:
-                    // Prefer move; if it fails (cross-volume), copy recursively then remove source.
-                    do {
-                        try FileManager.default.moveItem(at: source, to: dest)
-                    } catch {
-                        try copyRecursively(from: source, to: dest)
-                        try FileManager.default.removeItem(at: source)
+                    if internalItem {
+                        try FileManager.default.moveItem(at: standardized, to: dest)
+                    } else {
+                        do {
+                            try FileManager.default.moveItem(at: standardized, to: dest)
+                        } catch {
+                            try copyRecursively(from: standardized, to: dest)
+                            try FileManager.default.removeItem(at: standardized)
+                        }
                     }
                 }
                 tightenPermissions(at: dest)
                 success += 1
             } catch {
-                failures.append("\(source.lastPathComponent): \(error.localizedDescription)")
+                failures.append("\(standardized.lastPathComponent): \(error.localizedDescription)")
             }
         }
+
         reload()
+        let destName = destinationFolder.standardizedFileURL == directory.standardizedFileURL
+            ? "vault"
+            : destinationFolder.lastPathComponent
         if failures.isEmpty {
-            lastTransferSummary = "\(mode.title)ed \(success) item(s) into \(isAtRoot ? "vault" : currentDirectory.lastPathComponent)."
+            lastTransferSummary = "\(mode.title)ed \(success) item(s) into \(destName)."
             lastError = nil
         } else {
             lastTransferSummary = "Stashed \(success); \(failures.count) failed."
@@ -195,7 +253,6 @@ final class VaultStore {
         NSWorkspace.shared.open(entry.url)
     }
 
-    /// Double-click / Open: enter folders in-app; open files externally.
     func activate(_ entry: VaultEntry) {
         if entry.isDirectory {
             enterFolder(entry)
@@ -204,125 +261,137 @@ final class VaultStore {
         }
     }
 
-    func ingestDrop(providers: [NSItemProvider], mode: VaultTransferMode) async {
-        ensureVault()
-        var success = 0
-        var failures: [String] = []
-
+    /// Resolve real file URLs from drop providers and ingest them.
+    /// - Important: Do **not** use `loadFileRepresentation(UTType.fileURL)` — that creates a bogus temp file named `fileURL`.
+    /// - In-vault drags: **move** by default; **copy** when `optionDown` (Finder-like).
+    /// - Finder (external) drags: use `externalMode` (settings default / Option flip from UI).
+    func ingestDrop(
+        providers: [NSItemProvider],
+        into destinationFolder: URL? = nil,
+        externalMode: VaultTransferMode,
+        optionDown: Bool
+    ) async {
+        let target = destinationFolder ?? currentDirectory
+        var urls: [URL] = []
         for provider in providers {
-            do {
-                if let staged = await materializeDrop(provider) {
-                    defer { try? FileManager.default.removeItem(at: staged.cleanupRoot) }
-                    let dest = uniqueDestination(for: staged.fileName, in: currentDirectory)
-                    switch mode {
-                    case .copy:
-                        try copyRecursively(from: staged.url, to: dest)
-                    case .move:
-                        // Dropped items are usually still owned by the source app; copy then
-                        // attempt to remove the original path when we have a real file URL.
-                        try copyRecursively(from: staged.url, to: dest)
-                        if let original = staged.originalURL {
-                            let accessed = original.startAccessingSecurityScopedResource()
-                            defer { if accessed { original.stopAccessingSecurityScopedResource() } }
-                            try? FileManager.default.trashItem(at: original, resultingItemURL: nil)
-                        }
-                    }
-                    tightenPermissions(at: dest)
-                    success += 1
-                } else if let url = await loadFileURL(from: provider) {
-                    let count = stash(urls: [url], mode: mode)
-                    success += count
-                    continue
-                }
-            } catch {
-                failures.append(error.localizedDescription)
+            if let url = await resolveFileURL(from: provider) {
+                urls.append(url)
+            }
+        }
+        guard !urls.isEmpty else {
+            lastError = "Drop did not contain readable file URLs."
+            return
+        }
+
+        let allInternal = urls.allSatisfy { isPathInsideVault($0) }
+        let effectiveMode: VaultTransferMode
+        if allInternal {
+            effectiveMode = optionDown ? .copy : .move
+        } else {
+            effectiveMode = externalMode
+        }
+
+        _ = stash(urls: urls, into: target, mode: effectiveMode)
+    }
+
+    /// Resolve a Finder / SwiftUI drop to a real on-disk URL (never a fake "fileURL" temp).
+    private func resolveFileURL(from provider: NSItemProvider) async -> URL? {
+        // 1) Preferred: load as URL object.
+        if provider.canLoadObject(ofClass: URL.self) {
+            if let url = await loadURLObject(from: provider), FileManager.default.fileExists(atPath: url.path) {
+                return url.standardizedFileURL
             }
         }
 
-        reload()
-        if success > 0 || !failures.isEmpty {
-            if failures.isEmpty {
-                lastTransferSummary = "\(mode.title)ed \(success) item(s) into \(isAtRoot ? "vault" : currentDirectory.lastPathComponent)."
-                lastError = nil
-            } else {
-                lastTransferSummary = "Stashed \(success); \(failures.count) failed."
-                lastError = failures.joined(separator: "\n")
-            }
-        }
-    }
-
-    private struct StagedDrop {
-        var url: URL
-        var fileName: String
-        var cleanupRoot: URL
-        var originalURL: URL?
-    }
-
-    /// Materialize a dropped file/folder (including contents) into a temp directory.
-    private func materializeDrop(_ provider: NSItemProvider) async -> StagedDrop? {
+        // 2) public.file-url item payload (Data / URL / String).
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            if let staged = await materializeViaFileRepresentation(provider) {
-                return staged
-            }
-            if let url = await loadFileURL(from: provider) {
-                return await stageByCopying(original: url)
+            if let url = await loadFileURLItem(from: provider), FileManager.default.fileExists(atPath: url.path) {
+                return url.standardizedFileURL
             }
         }
+
+        // 3) Broader public.url
+        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+            if let url = await loadURLType(from: provider, typeIdentifier: UTType.url.identifier),
+               url.isFileURL,
+               FileManager.default.fileExists(atPath: url.path) {
+                return url.standardizedFileURL
+            }
+        }
+
         return nil
     }
 
-    private func materializeViaFileRepresentation(_ provider: NSItemProvider) async -> StagedDrop? {
+    private func loadURLObject(from provider: NSItemProvider) async -> URL? {
         await withCheckedContinuation { continuation in
-            provider.loadFileRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { url, _ in
-                guard let url else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                // Must copy before this callback returns — the temp URL is invalidated after.
-                do {
-                    let tempRoot = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("MacHubDrop-\(UUID().uuidString)", isDirectory: true)
-                    try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-                    let dest = tempRoot.appendingPathComponent(url.lastPathComponent)
-                    try Self.copyRecursivelyStatic(from: url, to: dest)
-                    continuation.resume(returning: StagedDrop(
-                        url: dest,
-                        fileName: url.lastPathComponent,
-                        cleanupRoot: tempRoot,
-                        originalURL: nil
-                    ))
-                } catch {
-                    continuation.resume(returning: nil)
-                }
+            _ = provider.loadObject(ofClass: URL.self) { object, _ in
+                continuation.resume(returning: object)
             }
         }
     }
 
-    private func stageByCopying(original: URL) async -> StagedDrop? {
-        let accessed = original.startAccessingSecurityScopedResource()
-        defer { if accessed { original.stopAccessingSecurityScopedResource() } }
-        do {
-            let tempRoot = FileManager.default.temporaryDirectory
-                .appendingPathComponent("MacHubDrop-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-            let dest = tempRoot.appendingPathComponent(original.lastPathComponent)
-            try copyRecursively(from: original, to: dest)
-            return StagedDrop(
-                url: dest,
-                fileName: original.lastPathComponent,
-                cleanupRoot: tempRoot,
-                originalURL: original
-            )
-        } catch {
-            return nil
+    private func loadFileURLItem(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                continuation.resume(returning: Self.decodeFileURL(item))
+            }
         }
+    }
+
+    private func loadURLType(from provider: NSItemProvider, typeIdentifier: String) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
+                continuation.resume(returning: Self.decodeFileURL(item))
+            }
+        }
+    }
+
+    nonisolated private static func decodeFileURL(_ item: Any?) -> URL? {
+        if let url = item as? URL {
+            return url
+        }
+        if let data = item as? Data {
+            // Finder typically vends file URLs as UTF-8 path bytes or bookmark/URL data.
+            if let url = URL(dataRepresentation: data, relativeTo: nil, isAbsolute: true) {
+                return url
+            }
+            if let string = String(data: data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               let url = URL(string: string) {
+                return url
+            }
+            // Sometimes it's a file-system path without file://
+            if let path = String(data: data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               path.hasPrefix("/") {
+                return URL(fileURLWithPath: path)
+            }
+        }
+        if let string = item as? String {
+            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let url = URL(string: trimmed), url.isFileURL {
+                return url
+            }
+            if trimmed.hasPrefix("/") {
+                return URL(fileURLWithPath: trimmed)
+            }
+        }
+        if let nsString = item as? NSString {
+            let trimmed = nsString as String
+            if let url = URL(string: trimmed), url.isFileURL {
+                return url
+            }
+            if trimmed.hasPrefix("/") {
+                return URL(fileURLWithPath: trimmed)
+            }
+        }
+        return nil
     }
 
     private func copyRecursively(from source: URL, to destination: URL) throws {
         try Self.copyRecursivelyStatic(from: source, to: destination)
     }
 
-    /// Recursive copy so folder drops keep all nested files (not just an empty shell).
     nonisolated private static func copyRecursivelyStatic(from source: URL, to destination: URL) throws {
         let fm = FileManager.default
         var isDir: ObjCBool = false
@@ -336,7 +405,6 @@ final class VaultStore {
 
         if isDir.boolValue {
             try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-            // Copy packages (e.g. .app) as wholes; recurse into normal directories.
             let allChildren = try fm.contentsOfDirectory(
                 at: source,
                 includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey],
@@ -398,22 +466,5 @@ final class VaultStore {
             index += 1
         } while FileManager.default.fileExists(atPath: candidate.path)
         return candidate
-    }
-
-    private func loadFileURL(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                if let data = item as? Data,
-                   let url = URL(dataRepresentation: data, relativeTo: nil) {
-                    continuation.resume(returning: url)
-                } else if let url = item as? URL {
-                    continuation.resume(returning: url)
-                } else if let string = item as? String, let url = URL(string: string) {
-                    continuation.resume(returning: url)
-                } else {
-                    continuation.resume(returning: nil)
-                }
-            }
-        }
     }
 }

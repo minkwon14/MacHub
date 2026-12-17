@@ -6,9 +6,9 @@ struct VaultView: View {
     @Bindable var store: VaultStore
     var settings: SettingsStore
     @State private var isTargeted = false
-    @State private var dropModeOverride: VaultTransferMode?
     @State private var selection: URL?
     @State private var thumbnails = ThumbnailCache()
+    @State private var dropHint: String?
 
     var body: some View {
         @Bindable var settings = settings
@@ -17,13 +17,14 @@ struct VaultView: View {
                 Text("File Vault")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Picker("Drop as", selection: $settings.defaultVaultTransfer) {
+                Picker("Finder drop", selection: $settings.defaultVaultTransfer) {
                     ForEach(VaultTransferMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 160)
+                .help("Default for files dragged in from Finder. Inside the vault, drag moves (⌥ Option copies).")
                 .onChange(of: settings.defaultVaultTransfer) { _, _ in
                     settings.save()
                 }
@@ -31,7 +32,7 @@ struct VaultView: View {
 
             breadcrumbBar
 
-            Text("Browse folders · drop in · drag out · Space Quick Look. Double-click a folder to open it.")
+            Text("Drop from Finder · drag onto a folder to move · ⌥ Option copies. Space = Quick Look.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -65,10 +66,12 @@ struct VaultView: View {
                 ForEach(store.entries) { entry in
                     VaultRow(
                         entry: entry,
-                        thumbnail: thumbnails.image(for: entry.url, isDirectory: entry.isDirectory)
-                    ) {
-                        activate(entry)
-                    }
+                        thumbnail: thumbnails.image(for: entry.url, isDirectory: entry.isDirectory),
+                        onOpen: { activate(entry) },
+                        onDropProviders: { providers in
+                            handleDrop(providers: providers, into: entry.isDirectory ? entry.url : nil)
+                        }
+                    )
                     .tag(entry.url)
                     .draggable(entry.url)
                     .contextMenu {
@@ -87,6 +90,9 @@ struct VaultView: View {
             .listStyle(.inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .focusable()
+            .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
+                handleDrop(providers: providers, into: store.currentDirectory)
+            }
             .onKeyPress(.space) {
                 guard let selected = selectedEntry else { return .ignored }
                 if selected.isDirectory {
@@ -131,25 +137,9 @@ struct VaultView: View {
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(isTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
-        .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
-            let optionDown = NSEvent.modifierFlags.contains(.option)
-            let mode: VaultTransferMode
-            if settings.preferMoveWithOptionModifier && optionDown {
-                mode = .move
-            } else {
-                mode = settings.defaultVaultTransfer
-            }
-            dropModeOverride = mode
-            Task {
-                await store.ingestDrop(providers: providers, mode: mode)
-                thumbnails.invalidate()
-                dropModeOverride = nil
-            }
-            return true
-        }
         .overlay(alignment: .topTrailing) {
-            if isTargeted {
-                Text(dropLabel)
+            if isTargeted || dropHint != nil {
+                Text(dropHint ?? dropLabel(forExternal: true))
                     .font(.caption.weight(.semibold))
                     .padding(6)
                     .background(.thinMaterial)
@@ -209,10 +199,33 @@ struct VaultView: View {
         QuickLookController.shared.toggle(urls: urls, startingAt: index)
     }
 
-    private var dropLabel: String {
+    @discardableResult
+    private func handleDrop(providers: [NSItemProvider], into destination: URL?) -> Bool {
         let optionDown = NSEvent.modifierFlags.contains(.option)
+        // Finder (external) default from settings; Option → Move when that preference is on.
+        var externalMode = settings.defaultVaultTransfer
         if settings.preferMoveWithOptionModifier && optionDown {
-            return "Drop to Move"
+            externalMode = .move
+        }
+
+        dropHint = optionDown ? "Drop to Copy (in-vault) / Move (Finder)" : "Drop to Move (in-vault) / \(externalMode.title) (Finder)"
+        Task {
+            await store.ingestDrop(
+                providers: providers,
+                into: destination,
+                externalMode: externalMode,
+                optionDown: optionDown
+            )
+            thumbnails.invalidate()
+            dropHint = nil
+        }
+        return true
+    }
+
+    private func dropLabel(forExternal: Bool) -> String {
+        let optionDown = NSEvent.modifierFlags.contains(.option)
+        if optionDown {
+            return settings.preferMoveWithOptionModifier ? "Drop to Move (Finder)" : "Drop to Copy"
         }
         return settings.defaultVaultTransfer == .move ? "Drop to Move" : "Drop to Copy"
     }
@@ -222,6 +235,9 @@ private struct VaultRow: View {
     let entry: VaultEntry
     let thumbnail: NSImage
     var onOpen: () -> Void
+    var onDropProviders: ([NSItemProvider]) -> Bool
+
+    @State private var isTargeted = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -232,16 +248,19 @@ private struct VaultRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay {
                     RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(Color.secondary.opacity(0.2), lineWidth: 1)
+                        .strokeBorder(
+                            isTargeted ? Color.accentColor : Color.secondary.opacity(0.2),
+                            lineWidth: isTargeted ? 2 : 1
+                        )
                 }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name)
                     .lineLimit(1)
                 if entry.isDirectory {
-                    Text("Folder")
+                    Text(isTargeted ? "Drop to move here" : "Folder")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isTargeted ? Color.accentColor : .secondary)
                 } else if let size = entry.fileSize {
                     Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                         .font(.caption2)
@@ -254,10 +273,15 @@ private struct VaultRow: View {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
-            Button(entry.isDirectory ? "Open" : "Open", action: onOpen)
+            Button("Open", action: onOpen)
                 .controlSize(.small)
         }
         .contentShape(Rectangle())
         .onTapGesture(count: 2, perform: onOpen)
+        .background(isTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
+        .onDrop(of: [.fileURL], isTargeted: entry.isDirectory ? $isTargeted : .constant(false)) { providers in
+            guard entry.isDirectory else { return false }
+            return onDropProviders(providers)
+        }
     }
 }
