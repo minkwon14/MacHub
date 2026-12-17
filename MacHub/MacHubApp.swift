@@ -37,11 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             switch action {
             case .clipboardSave:
+                // Silent save — do not open the panel.
                 _ = self.appState.saveClipboardFromCapture()
-                self.panelController.show(
-                    near: self.statusItemController.statusButton,
-                    anchor: .mouseCursor
-                )
             case .clipboardLoad:
                 _ = self.appState.loadClipboardForPaste()
                 self.panelController.show(

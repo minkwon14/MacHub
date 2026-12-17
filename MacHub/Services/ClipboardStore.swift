@@ -136,16 +136,18 @@ final class ClipboardStore {
         }
     }
 
+    func fileURL(for item: ClipboardItem) -> URL {
+        directory.appendingPathComponent(item.payloadFileName)
+    }
+
     func text(for item: ClipboardItem) -> String? {
         guard item.kind == .text else { return nil }
-        let url = directory.appendingPathComponent(item.payloadFileName)
-        return try? String(contentsOf: url, encoding: .utf8)
+        return try? String(contentsOf: fileURL(for: item), encoding: .utf8)
     }
 
     func image(for item: ClipboardItem) -> NSImage? {
         guard item.kind == .image else { return nil }
-        let url = directory.appendingPathComponent(item.payloadFileName)
-        return NSImage(contentsOf: url)
+        return NSImage(contentsOf: fileURL(for: item))
     }
 
     /// Places the item on the system pasteboard so the user can paste (⌘V).

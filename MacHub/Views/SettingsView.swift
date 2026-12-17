@@ -89,7 +89,7 @@ struct SettingsView: View {
                 Text("MacHub MVP — local-only menu bar prototype.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("Load puts a clip on the system pasteboard for ⌘V. Accessibility auto-paste into the frontmost app is not enabled.")
+                Text("Save (⌃⌥⌘C) is silent. Load / Copy put a clip on the pasteboard for ⌘V. Space Quick Looks full clip text. Auto-paste into the frontmost app is not enabled.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

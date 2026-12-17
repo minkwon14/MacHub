@@ -8,6 +8,7 @@ struct ClipboardView: View {
     @State private var draftText: String = ""
     @State private var draftTitle: String = ""
     @State private var isTargeted = false
+    @State private var selection: ClipboardItem.ID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -21,11 +22,11 @@ struct ClipboardView: View {
                 .help("Save current system pasteboard text or image")
             }
 
-            Text("Drop text or images here. Select an item to copy it for ⌘V paste.")
+            Text("Drop text or images here. Copy puts a clip on the pasteboard for ⌘V. Space previews full content.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            List {
+            List(selection: $selection) {
                 ForEach(store.items) { item in
                     ClipboardRow(item: item, store: store) {
                         _ = store.copyToPasteboard(item)
@@ -33,11 +34,31 @@ struct ClipboardView: View {
                         beginEdit(item)
                     } onDelete: {
                         store.delete(id: item.id)
+                    } onPreview: {
+                        preview(item)
                     }
+                    .tag(item.id)
                 }
             }
             .listStyle(.inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .focusable()
+            .onKeyPress(.space) {
+                guard let item = selectedItem else { return .ignored }
+                preview(item)
+                return .handled
+            }
+            .onAppear {
+                if selection == nil {
+                    selection = store.items.first?.id
+                }
+            }
+            .onChange(of: store.items) { _, items in
+                if let selection, items.contains(where: { $0.id == selection }) {
+                    return
+                }
+                self.selection = items.first?.id
+            }
             .overlay {
                 if store.items.isEmpty {
                     ContentUnavailableView(
@@ -82,6 +103,17 @@ struct ClipboardView: View {
         }
     }
 
+    private var selectedItem: ClipboardItem? {
+        guard let selection else { return nil }
+        return store.items.first { $0.id == selection }
+    }
+
+    private func preview(_ item: ClipboardItem) {
+        let urls = store.items.map { store.fileURL(for: $0) }
+        let index = store.items.firstIndex(where: { $0.id == item.id }) ?? 0
+        QuickLookController.shared.toggle(urls: urls, startingAt: index)
+    }
+
     private func saveSystemClipboard() {
         let board = NSPasteboard.general
         if let text = board.string(forType: .string), !text.isEmpty {
@@ -114,6 +146,7 @@ private struct ClipboardRow: View {
     var onSelect: () -> Void
     var onEdit: () -> Void
     var onDelete: () -> Void
+    var onPreview: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -137,14 +170,14 @@ private struct ClipboardRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
                     .lineLimit(2)
-                Text(item.kind == .text ? "Text" : "Image")
+                Text(item.kind == .text ? "Text · Space to preview" : "Image · Space to preview")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
 
             Spacer()
 
-            Button("Paste") { onSelect() }
+            Button("Copy") { onSelect() }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .help("Copy to system pasteboard")
@@ -153,6 +186,7 @@ private struct ClipboardRow: View {
         .onTapGesture { onSelect() }
         .contextMenu {
             Button("Copy to Pasteboard", action: onSelect)
+            Button("Quick Look", action: onPreview)
             if item.kind == .text {
                 Button("Edit…", action: onEdit)
             }
