@@ -261,10 +261,9 @@ final class VaultStore {
         }
     }
 
-    /// Resolve real file URLs from drop providers and ingest them.
-    /// - Important: Do **not** use `loadFileRepresentation(UTType.fileURL)` — that creates a bogus temp file named `fileURL`.
-    /// - In-vault drags: **move** by default; **copy** when `optionDown` (Finder-like).
-    /// - Finder (external) drags: use `externalMode` (settings default / Option flip from UI).
+    /// Ingest a Finder / panel drop. Prefer pasteboard file URLs; providers as secondary.
+    /// - Important: Do **not** use `loadFileRepresentation(UTType.fileURL)` — creates a bogus `fileURL` temp.
+    /// - In-vault: move by default; Option copies. Finder: `externalMode`.
     func ingestDrop(
         providers: [NSItemProvider],
         into destinationFolder: URL? = nil,
@@ -272,120 +271,35 @@ final class VaultStore {
         optionDown: Bool
     ) async {
         let target = destinationFolder ?? currentDirectory
-        var urls: [URL] = []
-        for provider in providers {
-            if let url = await resolveFileURL(from: provider) {
-                urls.append(url)
-            }
-        }
+        let urls = await FileDropResolver.resolveURLs(from: providers)
         guard !urls.isEmpty else {
             lastError = "Drop did not contain readable file URLs."
+            lastTransferSummary = nil
             return
         }
 
         let allInternal = urls.allSatisfy { isPathInsideVault($0) }
-        let effectiveMode: VaultTransferMode
-        if allInternal {
-            effectiveMode = optionDown ? .copy : .move
-        } else {
-            effectiveMode = externalMode
-        }
+        let effectiveMode: VaultTransferMode = allInternal
+            ? (optionDown ? .copy : .move)
+            : externalMode
 
         _ = stash(urls: urls, into: target, mode: effectiveMode)
     }
 
-    /// Resolve a Finder / SwiftUI drop to a real on-disk URL (never a fake "fileURL" temp).
-    private func resolveFileURL(from provider: NSItemProvider) async -> URL? {
-        // 1) Preferred: load as URL object.
-        if provider.canLoadObject(ofClass: URL.self) {
-            if let url = await loadURLObject(from: provider), FileManager.default.fileExists(atPath: url.path) {
-                return url.standardizedFileURL
-            }
-        }
-
-        // 2) public.file-url item payload (Data / URL / String).
-        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            if let url = await loadFileURLItem(from: provider), FileManager.default.fileExists(atPath: url.path) {
-                return url.standardizedFileURL
-            }
-        }
-
-        // 3) Broader public.url
-        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-            if let url = await loadURLType(from: provider, typeIdentifier: UTType.url.identifier),
-               url.isFileURL,
-               FileManager.default.fileExists(atPath: url.path) {
-                return url.standardizedFileURL
-            }
-        }
-
-        return nil
-    }
-
-    private func loadURLObject(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            _ = provider.loadObject(ofClass: URL.self) { object, _ in
-                continuation.resume(returning: object)
-            }
-        }
-    }
-
-    private func loadFileURLItem(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                continuation.resume(returning: Self.decodeFileURL(item))
-            }
-        }
-    }
-
-    private func loadURLType(from provider: NSItemProvider, typeIdentifier: String) async -> URL? {
-        await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
-                continuation.resume(returning: Self.decodeFileURL(item))
-            }
-        }
-    }
-
-    nonisolated private static func decodeFileURL(_ item: Any?) -> URL? {
-        if let url = item as? URL {
-            return url
-        }
-        if let data = item as? Data {
-            // Finder typically vends file URLs as UTF-8 path bytes or bookmark/URL data.
-            if let url = URL(dataRepresentation: data, relativeTo: nil, isAbsolute: true) {
-                return url
-            }
-            if let string = String(data: data, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               let url = URL(string: string) {
-                return url
-            }
-            // Sometimes it's a file-system path without file://
-            if let path = String(data: data, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               path.hasPrefix("/") {
-                return URL(fileURLWithPath: path)
-            }
-        }
-        if let string = item as? String {
-            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let url = URL(string: trimmed), url.isFileURL {
-                return url
-            }
-            if trimmed.hasPrefix("/") {
-                return URL(fileURLWithPath: trimmed)
-            }
-        }
-        if let nsString = item as? NSString {
-            let trimmed = nsString as String
-            if let url = URL(string: trimmed), url.isFileURL {
-                return url
-            }
-            if trimmed.hasPrefix("/") {
-                return URL(fileURLWithPath: trimmed)
-            }
-        }
-        return nil
+    /// Direct URL ingest (AppKit drop catcher / menu-bar).
+    func ingestURLs(
+        _ urls: [URL],
+        into destinationFolder: URL? = nil,
+        externalMode: VaultTransferMode,
+        optionDown: Bool
+    ) {
+        let target = destinationFolder ?? currentDirectory
+        guard !urls.isEmpty else { return }
+        let allInternal = urls.allSatisfy { isPathInsideVault($0) }
+        let effectiveMode: VaultTransferMode = allInternal
+            ? (optionDown ? .copy : .move)
+            : externalMode
+        _ = stash(urls: urls, into: target, mode: effectiveMode)
     }
 
     private func copyRecursively(from source: URL, to destination: URL) throws {

@@ -10,6 +10,8 @@ struct VaultView: View {
     @State private var thumbnails = ThumbnailCache()
     @State private var dropHint: String?
 
+    private let dropTypes: [UTType] = [.fileURL, .url]
+
     var body: some View {
         @Bindable var settings = settings
         VStack(alignment: .leading, spacing: 10) {
@@ -90,8 +92,19 @@ struct VaultView: View {
             .listStyle(.inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .focusable()
-            .onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
-                handleDrop(providers: providers, into: store.currentDirectory)
+            .overlay {
+                if store.entries.isEmpty {
+                    ContentUnavailableView(
+                        store.isAtRoot ? "Vault is empty" : "Folder is empty",
+                        systemImage: "archivebox",
+                        description: Text(
+                            store.isAtRoot
+                                ? "Drop files onto this panel or the menu bar icon."
+                                : "Drop files here or go back."
+                        )
+                    )
+                    .allowsHitTesting(false)
+                }
             }
             .onKeyPress(.space) {
                 guard let selected = selectedEntry else { return .ignored }
@@ -120,26 +133,17 @@ struct VaultView: View {
                 }
                 self.selection = entries.first?.url
             }
-            .overlay {
-                if store.entries.isEmpty {
-                    ContentUnavailableView(
-                        store.isAtRoot ? "Vault is empty" : "Folder is empty",
-                        systemImage: "archivebox",
-                        description: Text(
-                            store.isAtRoot
-                                ? "Drop files onto this panel or the menu bar icon."
-                                : "Drop files here or go back."
-                        )
-                    )
-                }
-            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(isTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
+        // Whole panel accepts Finder drops (not only the list).
+        .onDrop(of: dropTypes, isTargeted: $isTargeted) { providers in
+            handleDrop(providers: providers, into: store.currentDirectory)
+        }
         .overlay(alignment: .topTrailing) {
             if isTargeted || dropHint != nil {
-                Text(dropHint ?? dropLabel(forExternal: true))
+                Text(dropHint ?? dropLabel())
                     .font(.caption.weight(.semibold))
                     .padding(6)
                     .background(.thinMaterial)
@@ -202,13 +206,25 @@ struct VaultView: View {
     @discardableResult
     private func handleDrop(providers: [NSItemProvider], into destination: URL?) -> Bool {
         let optionDown = NSEvent.modifierFlags.contains(.option)
-        // Finder (external) default from settings; Option → Move when that preference is on.
         var externalMode = settings.defaultVaultTransfer
         if settings.preferMoveWithOptionModifier && optionDown {
             externalMode = .move
         }
+        dropHint = "Dropping…"
+        // Synchronous pasteboard read first (Finder), then async provider resolve as backup.
+        let pasteboardURLs = FileDropResolver.urlsFromDragPasteboard()
+        if !pasteboardURLs.isEmpty {
+            store.ingestURLs(
+                pasteboardURLs,
+                into: destination,
+                externalMode: externalMode,
+                optionDown: optionDown
+            )
+            thumbnails.invalidate()
+            dropHint = nil
+            return true
+        }
 
-        dropHint = optionDown ? "Drop to Copy (in-vault) / Move (Finder)" : "Drop to Move (in-vault) / \(externalMode.title) (Finder)"
         Task {
             await store.ingestDrop(
                 providers: providers,
@@ -222,7 +238,7 @@ struct VaultView: View {
         return true
     }
 
-    private func dropLabel(forExternal: Bool) -> String {
+    private func dropLabel() -> String {
         let optionDown = NSEvent.modifierFlags.contains(.option)
         if optionDown {
             return settings.preferMoveWithOptionModifier ? "Drop to Move (Finder)" : "Drop to Copy"
@@ -279,7 +295,7 @@ private struct VaultRow: View {
         .contentShape(Rectangle())
         .onTapGesture(count: 2, perform: onOpen)
         .background(isTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
-        .onDrop(of: [.fileURL], isTargeted: entry.isDirectory ? $isTargeted : .constant(false)) { providers in
+        .onDrop(of: [.fileURL, .url], isTargeted: entry.isDirectory ? $isTargeted : .constant(false)) { providers in
             guard entry.isDirectory else { return false }
             return onDropProviders(providers)
         }

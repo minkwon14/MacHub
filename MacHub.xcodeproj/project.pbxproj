@@ -26,6 +26,7 @@
 		A10000000000000000000011 /* SelectionCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* SelectionCapture.swift */; };
 		A10000000000000000000012 /* ThumbnailCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* ThumbnailCache.swift */; };
 		A10000000000000000000013 /* QuickLookController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* QuickLookController.swift */; };
+		A10000000000000000000014 /* FileDropResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* FileDropResolver.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -50,6 +51,7 @@
 		A20000000000000000000013 /* SelectionCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionCapture.swift; sourceTree = "<group>"; };
 		A20000000000000000000014 /* ThumbnailCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailCache.swift; sourceTree = "<group>"; };
 		A20000000000000000000015 /* QuickLookController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLookController.swift; sourceTree = "<group>"; };
+		A20000000000000000000016 /* FileDropResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileDropResolver.swift; sourceTree = "<group>"; };
 		A30000000000000000000001 /* MacHub.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MacHub.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -125,6 +127,7 @@
 				A2000000000000000000000B /* VaultStore.swift */,
 				A20000000000000000000013 /* SelectionCapture.swift */,
 				A20000000000000000000014 /* ThumbnailCache.swift */,
+				A20000000000000000000016 /* FileDropResolver.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -227,6 +230,7 @@
 				A10000000000000000000011 /* SelectionCapture.swift in Sources */,
 				A10000000000000000000012 /* ThumbnailCache.swift in Sources */,
 				A10000000000000000000013 /* QuickLookController.swift in Sources */,
+				A10000000000000000000014 /* FileDropResolver.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
