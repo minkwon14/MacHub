@@ -6,17 +6,21 @@ struct HubPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
+            HStack(spacing: 10) {
                 Text("MacHub")
                     .font(.headline)
-                Spacer()
+                    .fixedSize()
+                Spacer(minLength: 8)
                 Picker("Tab", selection: $appState.selectedTab) {
                     ForEach(HubPanelTab.allCases) { tab in
                         Text(tab.title).tag(tab)
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 260)
+                .labelsHidden()
+                .frame(minWidth: 240)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Tab")
                 Button(action: onClose) {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)

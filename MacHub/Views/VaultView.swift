@@ -20,6 +20,7 @@ struct VaultView: View {
             HStack(spacing: 10) {
                 Text("File Vault")
                     .font(.subheadline.weight(.semibold))
+                    .fixedSize()
 
                 Picker("View", selection: $settings.vaultContentViewMode) {
                     ForEach(VaultContentViewMode.allCases) { mode in
@@ -29,22 +30,32 @@ struct VaultView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 88)
+                .frame(width: 88)
                 .labelsHidden()
                 .help("List or Icons view (preference is saved)")
                 .onChange(of: settings.vaultContentViewMode) { _, _ in
                     settings.save()
                 }
 
-                Spacer()
+                Spacer(minLength: 8)
 
-                Picker("Finder drop", selection: $settings.defaultVaultTransfer) {
-                    ForEach(VaultTransferMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
+                // Caption outside the Picker so “Finder drop” never wraps glyph-by-glyph.
+                HStack(spacing: 8) {
+                    Text("Finder drop")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    Picker("Finder drop", selection: $settings.defaultVaultTransfer) {
+                        ForEach(VaultTransferMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 140)
+                    .accessibilityLabel("Finder drop")
                 }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 160)
+                .fixedSize(horizontal: true, vertical: false)
                 .help("Default for files dragged in from Finder. Inside the vault, drag moves (⌥ Option copies).")
                 .onChange(of: settings.defaultVaultTransfer) { _, _ in
                     settings.save()
