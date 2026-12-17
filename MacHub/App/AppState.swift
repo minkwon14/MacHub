@@ -78,7 +78,7 @@ final class AppState {
         statusMessage = message
     }
 
-    /// ⌃⌥⌘C — save selection (preferred) or system pasteboard into custom clipboard.
+    /// ⌃⌥⌘C — save **current selection** (Accessibility); pasteboard only if nothing is selected.
     @discardableResult
     func saveClipboardFromCapture() -> Bool {
         switch SelectionCapture.capturePreferredContent() {
@@ -91,14 +91,19 @@ final class AppState {
             flash("Saved pasteboard image")
             return true
         case .empty:
-            flash("Nothing to save (no selection or pasteboard content)")
+            flash("Nothing to save (no selection)")
             return false
         }
     }
 
-    /// ⌃⌥⌘V — put newest clip on the system pasteboard and open the picker panel.
+    /// ⌃⌥⌘V — toggle clipboard panel; when opening, load newest clip onto the pasteboard.
     @discardableResult
     func loadClipboardForPaste() -> Bool {
+        if isPanelVisible && selectedTab == .clipboard {
+            hidePanel()
+            return true
+        }
+
         showPanel(tab: .clipboard)
         guard let item = clipboard.items.first else {
             flash("Clipboard is empty — save with ⌃⌥⌘C")

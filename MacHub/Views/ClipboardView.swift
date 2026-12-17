@@ -148,8 +148,15 @@ private struct ClipboardRow: View {
     var onDelete: () -> Void
     var onPreview: () -> Void
 
+    private var displayText: String {
+        if item.kind == .text, let full = store.text(for: item) {
+            return full
+        }
+        return item.title
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             Group {
                 switch item.kind {
                 case .text:
@@ -166,16 +173,20 @@ private struct ClipboardRow: View {
             }
             .frame(width: 28, height: 28)
             .clipShape(RoundedRectangle(cornerRadius: 4))
+            .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title)
-                    .lineLimit(2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(displayText)
+                    .font(.body)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
                 Text(item.kind == .text ? "Text · Space to preview" : "Image · Space to preview")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Button("Copy") { onSelect() }
                 .buttonStyle(.borderedProminent)

@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 _ = self.appState.saveClipboardFromCapture()
             case .clipboardLoad:
                 _ = self.appState.loadClipboardForPaste()
-                self.panelController.show(
+                self.panelController.refreshVisibility(
                     near: self.statusItemController.statusButton,
                     anchor: .mouseCursor
                 )

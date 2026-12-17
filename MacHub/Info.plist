@@ -26,5 +26,7 @@
 	<string>Copyright © 2026. Local prototype.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>MacHub uses automation helpers to read the text you have selected when saving to the clipboard.</string>
 </dict>
 </plist>
