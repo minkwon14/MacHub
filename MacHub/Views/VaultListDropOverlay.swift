@@ -3,8 +3,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Transparent AppKit overlay that accepts Finder / in-vault file drops over the vault list.
-/// Clicks are forwarded underneath. Drop destination is resolved by Y position so folder rows
-/// and an optional leading “..” parent row still work under the overlay.
+/// Clicks pass through (hitTest returns nil unless a file drag is active). Do not forward
+/// mouse events — that recurses through SwiftUI’s AppKitPlatformViewHost and overflows the stack.
 struct VaultListDropOverlay: NSViewRepresentable {
     var entries: [VaultEntry]
     var currentDirectory: URL
@@ -57,40 +57,31 @@ struct VaultListDropOverlay: NSViewRepresentable {
             fatalError("init(coder:) has not been implemented")
         }
 
+        /// Claim hits only while a file drag is in progress so Finder drops land here.
+        /// Otherwise return nil so SwiftUI under the overlay receives clicks/scroll.
         override func hitTest(_ point: NSPoint) -> NSView? {
-            self
+            // `point` is in the superview’s coordinate system.
+            let local = convert(point, from: superview)
+            guard bounds.contains(local) else { return nil }
+            return isFileDragActive() ? self : nil
         }
 
-        override func mouseDown(with event: NSEvent) {
-            forwardMouse(event) { $0.mouseDown(with: $1) }
-        }
-
-        override func mouseUp(with event: NSEvent) {
-            forwardMouse(event) { $0.mouseUp(with: $1) }
-        }
-
-        override func rightMouseDown(with event: NSEvent) {
-            forwardMouse(event) { $0.rightMouseDown(with: $1) }
-        }
-
-        override func rightMouseUp(with event: NSEvent) {
-            forwardMouse(event) { $0.rightMouseUp(with: $1) }
-        }
-
-        override func mouseDragged(with event: NSEvent) {
-            forwardMouse(event) { $0.mouseDragged(with: $1) }
-        }
-
-        override func scrollWheel(with event: NSEvent) {
-            forwardMouse(event) { $0.scrollWheel(with: $1) }
-        }
-
-        private func forwardMouse(_ event: NSEvent, _ send: (NSView, NSEvent) -> Void) {
-            isHidden = true
-            defer { isHidden = false }
-            let pointInWindow = event.locationInWindow
-            guard let below = superview?.hitTest(pointInWindow) else { return }
-            send(below, event)
+        private func isFileDragActive() -> Bool {
+            let pb = NSPasteboard(name: .drag)
+            if pb.availableType(from: [.fileURL]) != nil {
+                return true
+            }
+            let fileURLType = NSPasteboard.PasteboardType(UTType.fileURL.identifier)
+            if pb.availableType(from: [fileURLType]) != nil {
+                return true
+            }
+            // In-app SwiftUI .draggable also puts file URLs on the drag pasteboard.
+            if let urls = pb.readObjects(forClasses: [NSURL.self], options: [
+                .urlReadingFileURLsOnly: true
+            ]) as? [URL], !urls.isEmpty {
+                return true
+            }
+            return false
         }
 
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -124,14 +115,13 @@ struct VaultListDropOverlay: NSViewRepresentable {
 
         /// Map drop Y (AppKit bottom-origin) onto the “..” row, a folder row, or the current folder.
         func resolveDestination(atY y: CGFloat) -> URL {
-            // Convert to top-down offset within the scrolled content, not just the viewport.
             let topDown = bounds.height - y - topPadding + enclosingScrollOffsetY()
             guard topDown >= 0 else { return currentDirectory }
 
             var index = Int(floor(topDown / rowHeight))
-            if parentDirectory != nil {
+            if let parentDirectory {
                 if index == 0 {
-                    return parentDirectory!
+                    return parentDirectory
                 }
                 index -= 1
             }
