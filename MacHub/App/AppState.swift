@@ -76,31 +76,54 @@ final class AppState {
 
     func flash(_ message: String) {
         statusMessage = message
+        NotificationCenter.default.post(name: .macHubStatusFlash, object: message)
+        NSLog("MacHub: %@", message)
     }
 
-    /// ⌃⌥⌘C — save **current selection** (Accessibility); pasteboard only if nothing is selected.
+    /// ⌃⌥⌘C — prefer focused selection (needs Accessibility); always fall back to pasteboard.
+    /// Never hard-fail solely because AX is untrusted (that looked like a “broken” hotkey).
     @discardableResult
     func saveClipboardFromCapture() -> Bool {
-        if !SelectionCapture.refreshTrustStatus() {
-            // System sheet at most once per install CDHash; never every hotkey.
+        let trustedBefore = SelectionCapture.refreshTrustStatus()
+        if !trustedBefore {
             _ = SelectionCapture.ensureAccessibilityPermission(promptIfNeeded: true)
-            if !SelectionCapture.refreshTrustStatus() {
-                flash(SelectionCapture.accessibilityNeedsRelaunchMessage())
-                return false
-            }
+        }
+        let trusted = SelectionCapture.refreshTrustStatus()
+        NSLog(
+            "MacHub: ⌃⌥⌘C capture trusted=%@ path=%@",
+            trusted ? "yes" : "no",
+            Bundle.main.bundleURL.path
+        )
+
+        let result: SelectionCapture.CaptureResult
+        if trusted {
+            result = SelectionCapture.capturePreferredContent()
+        } else {
+            // AX not trusted yet (or needs relaunch after grant) — still save pasteboard.
+            result = SelectionCapture.capturePasteboard()
         }
 
-        switch SelectionCapture.capturePreferredContent() {
+        switch result {
         case .text(let text, let source):
             guard clipboard.addText(text) != nil else { return false }
-            flash(source == .selection ? "Saved selection" : "Saved pasteboard text")
+            if source == .selection {
+                flash("Saved selection")
+            } else if trusted {
+                flash("Saved pasteboard text")
+            } else {
+                flash("Saved pasteboard text (enable Accessibility + relaunch for live selection)")
+            }
             return true
         case .image(let image, _):
             guard clipboard.addImage(image) != nil else { return false }
-            flash("Saved pasteboard image")
+            flash(trusted ? "Saved pasteboard image" : "Saved pasteboard image (enable Accessibility + relaunch for selection)")
             return true
         case .empty:
-            flash("Nothing to save (no selection)")
+            if !trusted {
+                flash(SelectionCapture.accessibilityNeedsRelaunchMessage())
+            } else {
+                flash("Nothing to save (no selection / empty pasteboard)")
+            }
             return false
         }
     }

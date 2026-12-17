@@ -62,20 +62,30 @@ enum SelectionCapture {
         AXIsProcessTrusted()
     }
 
-    /// System Accessibility sheet at most **once per install signature (CDHash)** and once per process.
-    /// Never prompts when already trusted. Subsequent hotkeys only get an in-app message.
+    /// System Accessibility sheet at most **once per process** by default.
+    /// Pass `force: true` (Settings) to clear the skip and show the sheet again.
     @discardableResult
-    static func ensureAccessibilityPermission(promptIfNeeded: Bool) -> Bool {
+    static func ensureAccessibilityPermission(promptIfNeeded: Bool, force: Bool = false) -> Bool {
         if AXIsProcessTrusted() {
             return true
         }
         guard promptIfNeeded else { return false }
+
+        if force {
+            clearPromptState()
+            didPromptAccessibilityThisSession = false
+        }
+
         guard !didPromptAccessibilityThisSession else { return false }
 
         let hash = currentCDHash() ?? "unknown"
         var state = loadPromptState()
-        if state.lastPromptedCDHash == hash {
-            // Already showed the system sheet for this binary — do not open it again.
+        // Skip only if we already prompted for this CDHash *and* it was recent (< 24h).
+        // Prevents permanent lockout after `tccutil reset` / user toggling permission off.
+        if !force,
+           state.lastPromptedCDHash == hash,
+           let at = state.lastPromptedAt,
+           Date().timeIntervalSince1970 - at < 24 * 60 * 60 {
             didPromptAccessibilityThisSession = true
             NSLog("MacHub: skipping Accessibility system prompt (already prompted for CDHash %@)", hash)
             return false
@@ -88,6 +98,12 @@ enum SelectionCapture {
 
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         return AXIsProcessTrustedWithOptions(options)
+    }
+
+    /// Clears the once-per-CDHash skip so Settings can re-show the system sheet.
+    static func clearPromptState() {
+        didPromptAccessibilityThisSession = false
+        try? FileManager.default.removeItem(at: promptStateURL)
     }
 
     static func accessibilityNeedsRelaunchMessage() -> String {

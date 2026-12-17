@@ -10,6 +10,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     var statusButton: NSStatusBarButton? { statusItem.button }
 
+    private var flashObserver: NSObjectProtocol?
+    private var flashResetWork: DispatchWorkItem?
+
     init(appState: AppState, panelController: PanelController) {
         self.appState = appState
         self.panelController = panelController
@@ -41,6 +44,18 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             button.addSubview(dropView)
         }
 
+        // Silent ⌃⌥⌘C feedback when the panel is closed.
+        flashObserver = NotificationCenter.default.addObserver(
+            forName: .macHubStatusFlash,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let message = note.object as? String ?? ""
+            Task { @MainActor in
+                self?.showMenuBarFlash(message)
+            }
+        }
+
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(withTitle: "Open Clipboard", action: #selector(openClipboard), keyEquivalent: "")
@@ -54,6 +69,21 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
         statusItem.menu = nil
         contextMenu = menu
+    }
+
+    private func showMenuBarFlash(_ message: String) {
+        guard let button = statusItem.button else { return }
+        button.toolTip = message
+        let previousTitle = button.title
+        button.title = "✓"
+        flashResetWork?.cancel()
+        let work = DispatchWorkItem { [weak self, weak button] in
+            button?.title = previousTitle
+            button?.toolTip = "MacHub — drop files or click"
+            self?.flashResetWork = nil
+        }
+        flashResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
     }
 
     @objc private func statusItemClicked(_ sender: Any?) {

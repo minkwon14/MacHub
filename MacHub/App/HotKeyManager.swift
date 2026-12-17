@@ -56,7 +56,7 @@ final class HotKeyManager {
         )
 
         var saveID = EventHotKeyID(signature: OSType(0x4D484331), id: Action.clipboardSave.rawValue)
-        RegisterEventHotKey(
+        let saveStatus = RegisterEventHotKey(
             settings.clipboardSave.keyCode,
             settings.clipboardSave.carbonModifiers,
             saveID,
@@ -64,9 +64,12 @@ final class HotKeyManager {
             0,
             &saveHotKeyRef
         )
+        if saveStatus != noErr {
+            NSLog("MacHub: RegisterEventHotKey save failed status=%d (chord may be taken)", saveStatus)
+        }
 
         var loadID = EventHotKeyID(signature: OSType(0x4D484332), id: Action.clipboardLoad.rawValue)
-        RegisterEventHotKey(
+        let loadStatus = RegisterEventHotKey(
             settings.clipboardLoad.keyCode,
             settings.clipboardLoad.carbonModifiers,
             loadID,
@@ -74,9 +77,12 @@ final class HotKeyManager {
             0,
             &loadHotKeyRef
         )
+        if loadStatus != noErr {
+            NSLog("MacHub: RegisterEventHotKey load failed status=%d", loadStatus)
+        }
 
         var vaultID = EventHotKeyID(signature: OSType(0x4D484333), id: Action.vaultPanel.rawValue)
-        RegisterEventHotKey(
+        let vaultStatus = RegisterEventHotKey(
             settings.vaultPanel.keyCode,
             settings.vaultPanel.carbonModifiers,
             vaultID,
@@ -84,6 +90,9 @@ final class HotKeyManager {
             0,
             &vaultHotKeyRef
         )
+        if vaultStatus != noErr {
+            NSLog("MacHub: RegisterEventHotKey vault failed status=%d", vaultStatus)
+        }
     }
 
     func unregister() {

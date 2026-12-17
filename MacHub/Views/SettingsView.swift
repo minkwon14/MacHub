@@ -105,9 +105,18 @@ struct SettingsView: View {
                                 : Color.secondary
                         )
                 }
-                Text("Launch only via scripts/open-macHub.sh. System Accessibility prompt appears at most once per signed install; rebuilds with a stable Developer identity should keep trust.")
+                Text("Launch only via scripts/open-macHub.sh. After enabling Accessibility, quit and relaunch MacHub — trust applies to the next process.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Button("Request Accessibility Permission…") {
+                    SelectionCapture.clearPromptState()
+                    _ = SelectionCapture.ensureAccessibilityPermission(promptIfNeeded: true, force: true)
+                    appState.flash(
+                        SelectionCapture.refreshTrustStatus()
+                            ? "Accessibility trusted"
+                            : "If the system sheet appeared, enable MacHub, then quit and run open-macHub.sh"
+                    )
+                }
                 Button("Open Accessibility Settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
                         NSWorkspace.shared.open(url)
@@ -214,4 +223,5 @@ struct SettingsView: View {
 
 extension Notification.Name {
     static let macHubHotKeysDidChange = Notification.Name("macHubHotKeysDidChange")
+    static let macHubStatusFlash = Notification.Name("macHubStatusFlash")
 }
