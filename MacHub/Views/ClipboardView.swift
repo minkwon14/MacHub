@@ -22,7 +22,7 @@ struct ClipboardView: View {
                 .help("Save current system pasteboard text or image")
             }
 
-            Text("Drop text or images here. Copy puts a clip on the pasteboard for ⌘V. Space previews full content.")
+            Text("Drop text or images here. Copy / Edit / Delete on each clip. Space previews full content.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -33,6 +33,9 @@ struct ClipboardView: View {
                     } onEdit: {
                         beginEdit(item)
                     } onDelete: {
+                        if editingItem?.id == item.id {
+                            editingItem = nil
+                        }
                         store.delete(id: item.id)
                     } onPreview: {
                         preview(item)
@@ -68,31 +71,6 @@ struct ClipboardView: View {
                     )
                 }
             }
-
-            if editingItem != nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Edit clip")
-                        .font(.caption.weight(.semibold))
-                    TextField("Title", text: $draftTitle)
-                    TextEditor(text: $draftText)
-                        .font(.body)
-                        .frame(minHeight: 80, maxHeight: 120)
-                        .border(Color.secondary.opacity(0.2))
-                    HStack {
-                        Button("Cancel") {
-                            editingItem = nil
-                        }
-                        Spacer()
-                        Button("Save") {
-                            commitEdit()
-                        }
-                        .keyboardShortcut(.defaultAction)
-                    }
-                }
-                .padding(10)
-                .background(Color.secondary.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -100,6 +78,15 @@ struct ClipboardView: View {
         .onDrop(of: [.text, .plainText, .utf8PlainText, .image, .fileURL], isTargeted: $isTargeted) { providers in
             Task { await store.ingestDrop(providers: providers) }
             return true
+        }
+        .sheet(item: $editingItem) { item in
+            ClipboardEditSheet(
+                title: $draftTitle,
+                text: $draftText,
+                onCancel: { editingItem = nil },
+                onSave: { commitEdit() }
+            )
+            .frame(minWidth: 420, minHeight: 280)
         }
     }
 
@@ -128,15 +115,43 @@ struct ClipboardView: View {
 
     private func beginEdit(_ item: ClipboardItem) {
         guard item.kind == .text, let text = store.text(for: item) else { return }
-        editingItem = item
         draftText = text
         draftTitle = item.title
+        editingItem = item
     }
 
     private func commitEdit() {
         guard let item = editingItem else { return }
         store.updateText(id: item.id, text: draftText, title: draftTitle)
         editingItem = nil
+    }
+}
+
+private struct ClipboardEditSheet: View {
+    @Binding var title: String
+    @Binding var text: String
+    var onCancel: () -> Void
+    var onSave: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Edit clip")
+                .font(.headline)
+            TextField("Title (optional)", text: $title)
+            TextEditor(text: $text)
+                .font(.body.monospaced())
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .border(Color.secondary.opacity(0.25))
+            HStack {
+                Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Save", action: onSave)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(16)
     }
 }
 
@@ -176,10 +191,14 @@ private struct ClipboardRow: View {
             .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 4) {
+                Text(item.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Text(displayText)
                     .font(.body)
                     .multilineTextAlignment(.leading)
-                    .lineLimit(nil)
+                    .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 Text(item.kind == .text ? "Text · Space to preview" : "Image · Space to preview")
@@ -188,13 +207,28 @@ private struct ClipboardRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button("Copy") { onSelect() }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .help("Copy to system pasteboard")
+            HStack(spacing: 6) {
+                Button("Copy", action: onSelect)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .help("Copy to system pasteboard")
+                if item.kind == .text {
+                    Button("Edit", action: onEdit)
+                        .controlSize(.small)
+                        .help("Edit text clip")
+                }
+                Button("Delete", role: .destructive, action: onDelete)
+                    .controlSize(.small)
+            }
         }
         .contentShape(Rectangle())
-        .onTapGesture { onSelect() }
+        .onTapGesture(count: 2) {
+            if item.kind == .text {
+                onEdit()
+            } else {
+                onPreview()
+            }
+        }
         .contextMenu {
             Button("Copy to Pasteboard", action: onSelect)
             Button("Quick Look", action: onPreview)

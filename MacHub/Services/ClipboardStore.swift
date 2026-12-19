@@ -109,11 +109,19 @@ final class ClipboardStore {
 
     func updateText(id: UUID, text: String, title: String?) {
         guard let index = items.firstIndex(where: { $0.id == id }), items[index].kind == .text else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            lastError = "Clip text cannot be empty."
+            return
+        }
         do {
             let url = directory.appendingPathComponent(items[index].payloadFileName)
-            try Data(text.utf8).write(to: url, options: .atomic)
+            try Data(trimmed.utf8).write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            items[index].title = title ?? String(text.prefix(80)).replacingOccurrences(of: "\n", with: " ")
+            let cleanedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            items[index].title = cleanedTitle.isEmpty
+                ? String(trimmed.prefix(80)).replacingOccurrences(of: "\n", with: " ")
+                : cleanedTitle
             items[index].updatedAt = Date()
             items.sort { $0.updatedAt > $1.updatedAt }
             try persistIndex()
